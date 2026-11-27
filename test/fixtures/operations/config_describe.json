@@ -1,0 +1,20 @@
+{
+  "operation": "config_describe",
+  "cases": [
+    {
+      "name": "settings domain",
+      "callers": ["agent", "browser"],
+      "request": { "domain": "settings" },
+      "expectKeys": ["/domain", "/file", "/fields"],
+      "expectValues": { "/domain": "settings" },
+      "note": "Lists keys with types and descriptions; pass key as a prefix filter to narrow."
+    },
+    {
+      "name": "models prefix",
+      "callers": ["agent", "browser"],
+      "request": { "domain": "settings", "key": "models" },
+      "expectKeys": ["/domain", "/fields/0/key"],
+      "note": "Prefix filter keeps related dotted keys together (models.active, models.presets, …)."
+    }
+  ]
+}

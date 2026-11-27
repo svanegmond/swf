@@ -1,0 +1,1 @@
+Vendored from [@caph42/pi-cursor-provider](https://www.npmjs.com/package/@caph42/pi-cursor-provider) 0.8.0 (MIT). SWF loads these as first-party sources so Node can strip types at runtime. `auth.ts` drops the Pi coding-agent credential fallback; the factory uses `auth.json` via pi-ai only.

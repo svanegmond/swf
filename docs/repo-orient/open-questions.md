@@ -1,0 +1,23 @@
+# Open questions
+
+Each item names its class: Blocking, Relevant or Background; agent-closable or human-required.
+
+## Relevant, human-required
+
+- OQ-1 is closed: `mount.md` points at this map under `CODE_ROOT`, `pathBlock` allows `read` there, and the container image ships `docs/repo-orient/`.
+- **OQ-5 Mount modules are unchecked.** In a mount, `factory_reload` typechecks the install, so the workspace's `harness_engineering/*.ts` modules are never typechecked. `.mjs` modules are never typechecked anywhere.
+- OQ-7 is closed: the code is the authority for the access boundary, so no domain decision is recorded.
+- OQ-8 is closed: the glossary entry "workspace file" states today's policy, and no code changes.
+- OQ-9 is closed: the glossary defines "conversation tree". The operator did not want "fork chips" as a term, and Terminal and the Conversations view stay undefined.
+
+## Relevant, agent-closable
+
+OQ-10 (stale comments in `server/rpc.ts` and `scripts/mint.mjs`) is closed: neither comment is false now.
+
+## Background
+
+- **OQ-17 Fleet deploy and CI cutover (574279b).** Mapped in this refresh: `integrations/fleet.mjs` + `fleet_list`/`fleet_call` (TI-17). Still unmapped on purpose until a recipe page exists: `deploy/resolve-sha.sh`, `deploy/plan.ts`, `deploy/leg.sh`, `deploy/install-program.sh`, `Dockerfile` CI image bits, `.forgejo/workflows/ci.yml` ci-python cutover, and their tests (`test/deploy-*.test.ts`). Agent-closable when a deploy recipe is written.
+- **OQ-13 Unmapped modules.** Changed files cited by no claim, still open: `server/config-describe.ts`, `server/prompts.ts`, `server/credential-store.ts`, `scripts/factory-entrypoint.mjs`, `scripts/clean.mjs`, and the team client (`client/src/team.ts`, `client/src/rooms.ts`, `client/src/views/room/RoomView.tsx`). Each needs a mapping or a line saying it does not matter. Agent-closable.
+- **OQ-16 Dirty snapshot on feature/av33-subagent-roots.** The helper index is MT-25. Left unmapped on purpose: workspace data (`.swf/settings.json`, `.swf/ui.json`, `.tsf/`, `pages/rps-round1.md`, `pages/rps-round2.md`, `pages/rps-round3.md`), `scripts/watch-epic-beads.mjs`, and `README.md`. The Conversations chrome files named in MT-25 stay leaf rendering, as do the files already listed in OQ-15. Agent-closable only if a later change makes one of those files a second writer of the helper index.
+- **OQ-15 Unmapped changes at the refresh to 19b67a4.** Mapped in that refresh: the whole egress router with its console, logins, checks, usage and tests (`egress.md`, EG-28, EG-29), and `server/branches.ts`, `server/tasks.ts`, `server/project-env.ts`, `server/openrouter-live.ts` and `shared/catalog-*.ts` (MT-21 to MT-24). Left unmapped on purpose, because they are leaf rendering or test files a change does not route through: `client/src/model/BrowseModels.tsx`, `client/src/model/ModelFacts.tsx`, `client/src/model/format.ts`, `client/src/panels/BranchBar.tsx`, `client/src/panels/ListsPanel.tsx`, `client/src/transcript/BranchChips.tsx`, `client/src/transcript/child-work-row.tsx`, `client/src/transcript/kinds/pi-kinds.tsx`, `client/src/panels/failure-summary.ts`, `client/src/uistate.ts`, `client/src/views/conversation-graph/ConversationGraphView.tsx`, `server/message-text.ts`, `test/support/clean-env.mjs`, `test/support/router.ts`, `test/support/workspace.ts`, `test/evals/runner.ts`, `test/evals/types.ts`, `.cursor/skills/verify-swf/bin/control-swf.mjs`, `.agents/skills/verify/SKILL.md`, `scripts/factory-boot-smoke.mjs`, `Dockerfile`, `README.md`, `docs/typography.md`, `docs/domain/glossary.md`. Unmapped tests, each beside the module it tests: `test/assets-http.test.ts`, `test/boot-check.ts`, `test/branches.test.ts`, `test/catalog-filter.test.ts`, `test/catalog-maker.test.ts`, `test/cron-child.test.ts`, `test/exporter.test.ts`, `test/google-dead-router.test.ts`, `test/inbox-withdraw.test.ts`, `test/interrupt-send.test.ts`, `test/openrouter-live.test.ts`, `test/openrouter-mode.test.ts`, `test/provider-contract.test.ts`, `test/rooms.test.ts`, `test/terminal.test.ts`, `test/usage-report.test.ts`, and the client tests next to `conversation-nav`, `store`, `store-watch`, `branch-bar`, `branch-chips`, `coalesce-assistant`, `entry-kinds`, `failed-turns`, `tool-output`, `transcript-label`, `new-page` and `conversation-graph`. The skills library (`client/src/skills.ts`, `client/src/settings/skills-section.tsx`) and rooms (`server/rooms.ts`) remain, as OQ-13 says. Agent-closable, one pass per area.
+- **OQ-12 Hub deployment.** The public origin, the nginx vhost and the Google client registration live on the host and cannot be checked from source.

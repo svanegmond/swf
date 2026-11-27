@@ -1,0 +1,19 @@
+name: ${SWF_CONTAINER_PROJECT:-swf-dev}
+services:
+  dev:
+    build: .
+    image: swf-dev:local
+    init: true
+    read_only: true
+    # Cap RSS+swap so Chromium cannot crowd a 24 GiB host that already runs media and Forgejo runners.
+    mem_limit: 1536m
+    memswap_limit: 1536m
+    working_dir: /workspace
+    command: ["sleep", "infinity"]
+    tmpfs:
+      - /tmp:mode=1777,size=256m
+      - /dev/shm:mode=1777,size=256m
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ${SWF_ROOT:?Set SWF_ROOT to the workspace path}:/workspace

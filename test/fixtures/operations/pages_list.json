@@ -1,0 +1,33 @@
+{
+  "operation": "pages_list",
+  "bootstrap": {
+    "files": {
+      "pages/cookbook/hello.md": "# Cookbook\n\nFixture page.\n",
+      "pages/cookbook/nested/inner.md": "# Inner\n"
+    }
+  },
+  "cases": [
+    {
+      "name": "default drill",
+      "callers": ["agent", "browser"],
+      "request": {},
+      "expectKeys": ["/entries"],
+      "maxBytes": 32768,
+      "note": "Default is a shallow stat drill, not bodies. Use pages_read for content."
+    },
+    {
+      "name": "subfolder path",
+      "callers": ["agent", "browser"],
+      "request": { "path": "cookbook" },
+      "expectKeys": ["/entries"],
+      "note": "path is pages-relative. Pass index: true only when you need every file stat."
+    },
+    {
+      "name": "full index",
+      "callers": ["agent", "browser"],
+      "request": { "index": true },
+      "expectKeys": ["/pages"],
+      "note": "index: true lists every .md with mtime and size; can be large on real trees."
+    }
+  ]
+}

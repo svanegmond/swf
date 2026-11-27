@@ -1,0 +1,1494 @@
+{
+  "01 tool pages_create {\"path\":\"notes/todo\",\"content\":\"# Todo\\n\\n- \\\"a\\\"\\n\"}": {
+    "model": {
+      "path": "notes/todo.md",
+      "title": "Todo",
+      "excerpt": "\"a\"",
+      "mtimeMs": "<number>",
+      "size": 14
+    },
+    "raw": "pretty json"
+  },
+  "02 tool pages_list {}": {
+    "model": {
+      "entries": [
+        {
+          "path": "notes",
+          "kind": "dir"
+        }
+      ]
+    },
+    "raw": "pretty json"
+  },
+  "03 tool pages_list {\"path\":\"notes\"}": {
+    "model": {
+      "entries": [
+        {
+          "path": "notes/todo.md",
+          "kind": "page",
+          "mtimeMs": "<number>",
+          "size": 14
+        }
+      ]
+    },
+    "raw": "pretty json"
+  },
+  "04 tool pages_mkdir {\"path\":\"empty/dir\"}": {
+    "model": {
+      "path": "empty/dir"
+    },
+    "raw": "pretty json"
+  },
+  "05 tool pages_list {\"index\":true}": {
+    "model": {
+      "pages": [
+        {
+          "path": "notes/todo.md",
+          "mtimeMs": "<number>",
+          "size": 14
+        }
+      ]
+    },
+    "raw": "pretty json"
+  },
+  "06 tool pages_read {\"path\":\"notes/todo\"}": {
+    "model": {
+      "path": "notes/todo.md",
+      "content": "# Todo\n\n- \"a\"\n",
+      "mtimeMs": "<number>"
+    },
+    "raw": "pretty json"
+  },
+  "07 tool pages_update {\"path\":\"notes/todo\",\"content\":\"- b\\n\",\"append\":true}": {
+    "model": {
+      "path": "notes/todo.md",
+      "title": "Todo",
+      "excerpt": "\"a\"",
+      "mtimeMs": "<number>",
+      "size": 18
+    },
+    "raw": "pretty json"
+  },
+  "08 tool pages_create {\"path\":\"notes/todo\",\"content\":\"again\"}": {
+    "threw": "page \"notes/todo.md\" already exists; use pages_update"
+  },
+  "09 rpc pages_list null": {
+    "entries": [
+      {
+        "path": "empty",
+        "kind": "dir"
+      },
+      {
+        "path": "notes",
+        "kind": "dir"
+      }
+    ]
+  },
+  "10 rpc pages_list {\"path\":\"notes\"}": {
+    "entries": [
+      {
+        "path": "notes/todo.md",
+        "kind": "page",
+        "mtimeMs": "<number>",
+        "size": 18
+      }
+    ]
+  },
+  "11 rpc pages_read {\"path\":\"notes/todo\"}": {
+    "path": "notes/todo.md",
+    "content": "# Todo\n\n- \"a\"\n- b\n",
+    "mtimeMs": "<number>"
+  },
+  "12 rpc pages_update {\"path\":\"notes/todo\",\"content\":\"# Todo\\n\"}": {
+    "path": "notes/todo.md",
+    "title": "Todo",
+    "excerpt": "",
+    "mtimeMs": "<number>",
+    "size": 7
+  },
+  "13 rpc pages_create {\"path\":\"from-ui\",\"content\":\"# From UI\\n\"}": {
+    "path": "from-ui.md",
+    "title": "From UI",
+    "excerpt": "",
+    "mtimeMs": "<number>",
+    "size": 10
+  },
+  "14 rpc pages_mkdir {\"path\":\"ui-folder\"}": {
+    "path": "ui-folder"
+  },
+  "15 rpc pages_delete {\"path\":\"from-ui\"}": {
+    "path": "from-ui.md"
+  },
+  "16 tool pages_delete {\"path\":\"notes/todo\"}": {
+    "model": {
+      "path": "notes/todo.md"
+    },
+    "raw": "pretty json"
+  },
+  "17 tool pages_read {\"path\":\"notes/todo\"}": {
+    "threw": "no page \"notes/todo.md\""
+  },
+  "18 tool config_set {\"domain\":\"cron\",\"key\":\"pulse\",\"value\":{\"every\":\"1h\",\"prompt\":\"hi\",\"enabled\":false}}": {
+    "model": {
+      "ok": true,
+      "key": "pulse",
+      "value": {
+        "every": "1h",
+        "prompt": "hi",
+        "enabled": false,
+        "anchor": "<number>"
+      }
+    },
+    "raw": "pretty json"
+  },
+  "19 tool config_get {\"domain\":\"cron\",\"key\":\"pulse\"}": {
+    "model": {
+      "every": "1h",
+      "prompt": "hi",
+      "enabled": false,
+      "anchor": "<number>"
+    },
+    "raw": "pretty json"
+  },
+  "20 rpc config_get {\"domain\":\"cron\",\"key\":\"pulse\"}": {
+    "every": "1h",
+    "prompt": "hi",
+    "enabled": false,
+    "anchor": "<number>"
+  },
+  "21 tool config_get {\"domain\":\"settings\",\"key\":\"maxTurns\"}": {
+    "model": 60,
+    "raw": "pretty json"
+  },
+  "22 rpc config_get {\"domain\":\"settings\",\"key\":\"maxTurns\"}": 60,
+  "23 tool config_set {\"domain\":\"settings\",\"key\":\"maxTurns\",\"value\":7}": {
+    "model": {
+      "ok": true,
+      "key": "maxTurns",
+      "value": 7
+    },
+    "raw": "pretty json"
+  },
+  "24 rpc config_set {\"domain\":\"settings\",\"key\":\"maxTurns\",\"value\":8}": {
+    "ok": true,
+    "key": "maxTurns",
+    "value": 8
+  },
+  "25 tool config_delete {\"domain\":\"settings\",\"key\":\"maxTurns\"}": {
+    "threw": "rejected: /maxTurns: missing"
+  },
+  "26 rpc config_delete {\"domain\":\"ui\",\"key\":\"title\"}": {
+    "threw": "rejected: /title: missing"
+  },
+  "27 tool config_describe {\"domain\":\"ui\",\"key\":\"panels\"}": {
+    "model": {
+      "domain": "ui",
+      "file": ".swf/ui.json",
+      "note": "Layout and chrome in .swf/ui.json. Keys are dotted paths; theme picks which .swf/themes/<name>.json file is active.",
+      "fields": [
+        {
+          "key": "panels.lists",
+          "kind": "boolean",
+          "description": "Show the left lists panel.",
+          "optional": false
+        },
+        {
+          "key": "panels.focus",
+          "kind": "boolean",
+          "description": "Show the center focus panel.",
+          "optional": false
+        },
+        {
+          "key": "panels.agent",
+          "kind": "boolean",
+          "description": "Show the agent panel.",
+          "optional": false
+        }
+      ]
+    },
+    "raw": "pretty json"
+  },
+  "28 rpc config_describe {\"domain\":\"ui\",\"key\":\"panels\"}": {
+    "domain": "ui",
+    "file": ".swf/ui.json",
+    "note": "Layout and chrome in .swf/ui.json. Keys are dotted paths; theme picks which .swf/themes/<name>.json file is active.",
+    "fields": [
+      {
+        "key": "panels.lists",
+        "kind": "boolean",
+        "description": "Show the left lists panel.",
+        "optional": false
+      },
+      {
+        "key": "panels.focus",
+        "kind": "boolean",
+        "description": "Show the center focus panel.",
+        "optional": false
+      },
+      {
+        "key": "panels.agent",
+        "kind": "boolean",
+        "description": "Show the agent panel.",
+        "optional": false
+      }
+    ]
+  },
+  "29 tool cron_run {\"key\":\"missing\"}": {
+    "threw": "no cron job \"missing\""
+  },
+  "30 rpc cron_run {}": {
+    "threw": "cron_run needs key"
+  },
+  "31 rpc cron_status null": {
+    "schedulerTasks": 1,
+    "jobs": [
+      {
+        "name": "pulse",
+        "every": "1h",
+        "prompt": "hi",
+        "enabled": false,
+        "anchor": "<number>",
+        "lastFired": null,
+        "nextAt": null,
+        "lastRun": null,
+        "skipStreak": 0
+      }
+    ]
+  },
+  "32 rpc cron_history {\"job\":\"pulse\",\"limit\":5}": [],
+  "33 tool snippets_set {\"name\":\"tone\",\"text\":\"Be brief.\"}": {
+    "model": {
+      "name": "tone",
+      "text": "Be brief."
+    },
+    "raw": "pretty json"
+  },
+  "34 tool snippets_list {}": {
+    "model": {
+      "snippets": [
+        {
+          "name": "extra",
+          "source": "inline",
+          "text": "EXTRA SNIPPET"
+        },
+        {
+          "name": "tone",
+          "source": "file",
+          "text": "Be brief."
+        }
+      ]
+    },
+    "raw": "pretty json"
+  },
+  "35 tool snippets_get {\"name\":\"tone\"}": {
+    "model": {
+      "name": "tone",
+      "text": "Be brief."
+    },
+    "raw": "pretty json"
+  },
+  "36 rpc snippets_get {}": {
+    "threw": "snippets_get needs name"
+  },
+  "37 rpc snippets_set {\"name\":\"tone\",\"text\":\"Be kind.\"}": {
+    "name": "tone",
+    "text": "Be kind."
+  },
+  "38 rpc prompt_read null": {
+    "text": "You are a test factory.\n\n<!-- section: extra -->\nEXTRA SNIPPET\n"
+  },
+  "39 rpc snippets_delete {\"name\":\"tone\"}": {
+    "name": "tone"
+  },
+  "40 tool snippets_delete {\"name\":\"tone\"}": {
+    "threw": "no snippet \"tone\""
+  },
+  "41 tool skills_list {}": {
+    "model": [
+      {
+        "name": "demo",
+        "description": "A demo skill",
+        "tokens": 3
+      }
+    ],
+    "raw": "pretty json"
+  },
+  "42 tool skills_read {\"name\":\"demo\"}": {
+    "model": "---\nname: demo\ndescription: A demo skill\n---\n# Demo skill\n",
+    "raw": "text"
+  },
+  "43 rpc skills_read {}": {
+    "threw": "skills_read needs name"
+  },
+  "44 tool inbox_list {}": {
+    "model": [],
+    "raw": "pretty json"
+  },
+  "45 rpc inbox_withdraw {}": {
+    "threw": "inbox_withdraw needs id"
+  },
+  "46 tool inbox_withdraw {\"id\":999}": {
+    "threw": "no queued message 999 in conversation 1"
+  },
+  "47 rpc inbox_withdraw {\"id\":999}": {
+    "threw": "no queued message 999 in conversation 1"
+  },
+  "48 tool context_info {}": {
+    "model": {
+      "model": {
+        "provider": "faux",
+        "modelId": "faux-1"
+      },
+      "tokens": 0,
+      "contextWindow": 128000,
+      "percent": 0,
+      "compaction": {
+        "enabled": true,
+        "reserveTokens": 16384,
+        "keepRecentTokens": 20000,
+        "backgroundTokens": 32768
+      },
+      "compactions": 0,
+      "compacting": false
+    },
+    "raw": "pretty json"
+  },
+  "49 rpc context_info null": {
+    "model": {
+      "provider": "faux",
+      "modelId": "faux-1"
+    },
+    "tokens": 0,
+    "contextWindow": 128000,
+    "percent": 0,
+    "compaction": {
+      "enabled": true,
+      "reserveTokens": 16384,
+      "keepRecentTokens": 20000,
+      "backgroundTokens": 32768
+    },
+    "compactions": 0,
+    "compacting": false
+  },
+  "50 tool traces_report {}": {
+    "model": {
+      "totalCost": 0,
+      "models": [],
+      "tools": []
+    },
+    "raw": "pretty json"
+  },
+  "51 rpc traces_report null": {
+    "totalCost": 0,
+    "models": [],
+    "tools": []
+  },
+  "52 rpc prompt_write {\"text\":\"\"}": {
+    "threw": "prompt text is empty"
+  },
+  "53 rpc prompt_write {\"text\":\"You are a test factory.\"}": {
+    "ok": true
+  },
+  "54 rpc workspace_write {\"path\":\"notes.txt\",\"content\":\"hello\"}": {
+    "path": "notes.txt",
+    "mtimeMs": "<number>"
+  },
+  "55 rpc workspace_read {\"path\":\"notes.txt\"}": {
+    "path": "notes.txt",
+    "content": "hello",
+    "mtimeMs": "<number>",
+    "encoding": "utf8"
+  },
+  "56 rpc workspace_read {}": {
+    "threw": "workspace_read needs path"
+  },
+  "57 tool workspace_read {\"path\":\"notes.txt\"}": {
+    "model": {
+      "path": "notes.txt",
+      "content": "hello",
+      "mtimeMs": "<number>",
+      "encoding": "utf8"
+    },
+    "raw": "pretty json"
+  },
+  "58 tool workspace_delete {\"path\":\"notes.txt\"}": {
+    "model": {
+      "path": "notes.txt"
+    },
+    "raw": "pretty json"
+  },
+  "59 rpc workspace_delete {\"path\":\"notes.txt\"}": {
+    "threw": "no such path \"notes.txt\""
+  },
+  "60 tool workspace_write {\"path\":\"../escape.txt\",\"content\":\"x\"}": {
+    "threw": "path \"../escape.txt\" has an invalid segment"
+  },
+  "61 tool prompt_read {}": {
+    "threw": "read.snapshot is not a function"
+  },
+  "62 tool cron_status {}": {
+    "model": {
+      "schedulerTasks": 1,
+      "jobs": [
+        {
+          "name": "pulse",
+          "every": "1h",
+          "prompt": "hi",
+          "enabled": false,
+          "anchor": "<number>",
+          "lastFired": null,
+          "nextAt": null,
+          "lastRun": null,
+          "skipStreak": 0
+        }
+      ]
+    },
+    "raw": "pretty json"
+  },
+  "63 tool factory_status {}": {
+    "model": {
+      "rootId": "<number>",
+      "bootedAt": "<number>",
+      "providers": [],
+      "problems": {},
+      "swfGood": "<object>",
+      "revision": "<string>",
+      "recentReports": []
+    },
+    "raw": "pretty json"
+  },
+  "64 tool agent_get {}": {
+    "model": {
+      "model": {
+        "provider": "faux",
+        "modelId": "faux-1"
+      },
+      "thinkingLevel": "off",
+      "maxTurns": 8,
+      "cwd": null,
+      "extensions": [
+        {
+          "name": "factory",
+          "tools": [
+            "config_get",
+            "config_set",
+            "config_delete",
+            "config_describe",
+            "tasks_list",
+            "inbox_list",
+            "inbox_withdraw",
+            "snippets_list",
+            "snippets_get",
+            "snippets_set",
+            "snippets_delete",
+            "skills_list",
+            "skills_read",
+            "traces_report",
+            "context_info",
+            "context_compact",
+            "factory_reload",
+            "session_new",
+            "surface_push",
+            "entries_list",
+            "entries_summary",
+            "agent_get",
+            "factory_status",
+            "workspace_list",
+            "workspace_read",
+            "workspace_write",
+            "workspace_delete",
+            "workspace_upload",
+            "workspace_git_status",
+            "workspace_git_diff",
+            "conversation_branch",
+            "conversation_branches",
+            "conversation_archive",
+            "conversation_send",
+            "harness_list",
+            "models_catalog",
+            "prompt_read",
+            "prompt_write",
+            "prompts_list",
+            "prompts_set",
+            "prompts_reset"
+          ],
+          "toolInfo": [
+            {
+              "name": "config_get",
+              "description": "Read one key of the factory's configuration, or the whole document when key is omitted."
+            },
+            {
+              "name": "config_set",
+              "description": "Write one key of the factory's configuration. To disable scheduled-job capability, set settings.extensions.cron to false; this is separate from the cron.json jobs list. The change is validated, written atomically, and applied before this call returns."
+            },
+            {
+              "name": "config_delete",
+              "description": "Remove one key from the factory's configuration. The change is applied before this call returns."
+            },
+            {
+              "name": "config_describe",
+              "description": "List a configuration domain's keys with their types and meanings. key filters by prefix."
+            },
+            {
+              "name": "tasks_list",
+              "description": "List the factory's live durable tasks: the cron scheduler, running model runs and tool calls, subagents, and compactions. Shows status, owner, what each waits on and when sleepers wake."
+            },
+            {
+              "name": "inbox_list",
+              "description": "List the messages queued for a conversation: steers and follow-ups waiting for its current run."
+            },
+            {
+              "name": "inbox_withdraw",
+              "description": "Withdraw a queued message by its id, from the conversation it is queued in, before it is placed."
+            },
+            {
+              "name": "snippets_list",
+              "description": "List prompt snippets: inline sections in the agent's SYSTEM_PROMPT.md and files in .swf/snippets/, the same union compose uses."
+            },
+            {
+              "name": "snippets_get",
+              "description": "Read one prompt snippet file."
+            },
+            {
+              "name": "snippets_set",
+              "description": "Create or replace a prompt snippet: a named piece of system prompt. Switch one on or off with config_set settings snippets.<name>. A change applies from the next request."
+            },
+            {
+              "name": "snippets_delete",
+              "description": "Delete a prompt snippet file."
+            },
+            {
+              "name": "skills_list",
+              "description": "List the skills library (settings skillsDir, <name>/SKILL.md): name, description and token estimate of each. Pin one into the system prompt with config_set settings pinnedSkills; the human invokes one by typing /name in the composer."
+            },
+            {
+              "name": "skills_read",
+              "description": "Read one skill's SKILL.md from the skills library, frontmatter included."
+            },
+            {
+              "name": "traces_report",
+              "description": "Report this session's usage and cost per model and per tool (tokens in/out, cache reads and writes, cache hit rate, dollars), straight from the harness's usage accounting."
+            },
+            {
+              "name": "context_info",
+              "description": "Report context usage: tokens in context, the model's context window, percent, compaction thresholds."
+            },
+            {
+              "name": "context_compact",
+              "description": "Start a manual compaction. The summary is placed at the next turn boundary."
+            },
+            {
+              "name": "factory_reload",
+              "description": "In development, typecheck and build the factory source before restarting. In hosted production, keep the installed source immutable and dry-load workspace harness_engineering/ without rebuilding it. On failure, return the command and its errors without restarting or reverting your edits. Run tests before calling. The conversation and current run survive the restart. After this call returns Reloaded, verify the change."
+            },
+            {
+              "name": "session_new",
+              "description": "Start a new session: the model's context is reset and your run continues in the fresh context, starting from your handoff note. Write the note for yourself: what you are doing, what is done, what to do next. Page contents, settings and files are not affected. The UI's New session button calls this without a note and resets the active agent's conversation."
+            },
+            {
+              "name": "surface_push",
+              "description": "Push a document to the Agent surface view, or save it as a file under pages/; one call does one of the two. blocks is a list of {kind:\"text\", text} or {kind:\"heading\", text} or {kind:\"fields\", rows:[{label, value}]} or {kind:\"markdown\", markdown} or {kind:\"status\", label, tone, detail?} or {kind:\"callout\", tone, title?, markdown} or {kind:\"section\", title, blocks:[leaf]}. tone is neutral, accent, success, danger. A section's blocks are leaves, not sections. Set focus true to open the Agent surface view, or the saved surface file when path is set. Optional path writes a validated document to pages/ as a \".surface.json\" file (same unread dot as pages) and does not push it to the Agent surface view. Without path, the document is pushed to the Agent surface view and nothing is written to disk. To do both, call twice: once without path, once with path."
+            },
+            {
+              "name": "entries_list",
+              "description": "Page through a conversation's transcript entries, as the transcript view loads earlier ones."
+            },
+            {
+              "name": "entries_summary",
+              "description": "Compact one-line-per-entry timeline for a conversation (id, at, kind, role, toolName, isError, bytes, preview, childConvId/taskId). Filters: kinds, toolName, errorsOnly, search, minEntryId, maxEntryId, order, limit (default 50). Default conv is the calling conversation, or root. For one full entry use entries_list with minEntryId=maxEntryId=id and limit 1."
+            },
+            {
+              "name": "agent_get",
+              "description": "Report a conversation's resolved agent: model, thinking level, extensions, and every tool grouped by extension. Root unless conv names another."
+            },
+            {
+              "name": "factory_status",
+              "description": "Report the running factory: root conversation id, boot time, configured providers, configuration problems, running source revision, recent harness fault reports, and how far the code is ahead of the last known-good commit."
+            },
+            {
+              "name": "workspace_list",
+              "description": "List files and folders under a workspace path. Default path is the workspace root and default depth is one level (immediate children only). Set path to walk a subfolder. When truncated is true, narrow path or depth and list again."
+            },
+            {
+              "name": "workspace_read",
+              "description": "Read one workspace file as the file browser opens it: its text, or a note that it is binary."
+            },
+            {
+              "name": "workspace_write",
+              "description": "Write a text file in the workspace, replacing it if it exists."
+            },
+            {
+              "name": "workspace_delete",
+              "description": "Delete a workspace file, or a folder with everything in it."
+            },
+            {
+              "name": "workspace_upload",
+              "description": "Write a workspace file from base64 bytes, as the Upload button does."
+            },
+            {
+              "name": "workspace_git_status",
+              "description": "List the workspace files git reports as changed."
+            },
+            {
+              "name": "workspace_git_diff",
+              "description": "Read git's diff of one workspace file."
+            },
+            {
+              "name": "conversation_branch",
+              "description": "Start a new conversation to edit a prompt or ask a side question during a live run. The source keeps running. For edit, `prompt` is the id of a user prompt (kind pi.user) in the source conversation. Entry ids are global across the factory. List the source's entries with entries_list { conv, query: { order: \"ascending\" }, limit } for oldest first; the default order is descending, newest first."
+            },
+            {
+              "name": "conversation_branches",
+              "description": "Report the conversation tree: Lead and each team member root, then each helper conversation as its own root (labeled with its background_spawn name or the start of its subagent_run task, with the conversation that spawned it), each with its branches."
+            },
+            {
+              "name": "conversation_archive",
+              "description": "Archive or unarchive a branch or helper root conversation so it hides from default conversation lists until Show archived."
+            },
+            {
+              "name": "conversation_send",
+              "description": "Send your result to the branch's immediate source. Supply the exact answer text. The input waits if the source is busy."
+            },
+            {
+              "name": "harness_list",
+              "description": "List every installed extension: what it is for, where it comes from, whether it is on, its tools, and the harness_engineering/ modules that failed to load."
+            },
+            {
+              "name": "models_catalog",
+              "description": "Chat models with capabilities and prices. Prefer summary true or no arguments: compact facet histograms, no models array. Narrow with search, refs, or filters plus limit and offset. context_wrecker true is the uncapped matrix dump (avoid unless you truly need every row). refresh true waits for a fresh OpenRouter fetch."
+            },
+            {
+              "name": "prompt_read",
+              "description": "Read your own SYSTEM_PROMPT.md body. Pass include: [\"base\"] and/or [\"rendered\"] for the install base or the full composed prompt."
+            },
+            {
+              "name": "prompt_write",
+              "description": "Replace your own SYSTEM_PROMPT.md. The next request uses the new text."
+            },
+            {
+              "name": "prompts_list",
+              "description": "List an agent's prompt layers. Default is inventory only (names, kinds, paths, char estimates). Pass detail: true for rendered text and raw templates."
+            },
+            {
+              "name": "prompts_set",
+              "description": "Set an editable agent prompt layer. Changes apply on the next request."
+            },
+            {
+              "name": "prompts_reset",
+              "description": "Reset an editable agent prompt layer to its shipped text."
+            }
+          ]
+        },
+        {
+          "name": "coding-tools",
+          "tools": [
+            "read",
+            "write",
+            "edit",
+            "bash"
+          ],
+          "toolInfo": [
+            {
+              "name": "read",
+              "description": "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete."
+            },
+            {
+              "name": "write",
+              "description": "Write content to a file. Creates the file if it doesn't exist, overwrites if it does. Automatically creates parent directories."
+            },
+            {
+              "name": "edit",
+              "description": "Edit a single file using exact text replacement. Every edits[].oldText must match a unique, non-overlapping region of the original file. If two changes affect the same block or nearby lines, merge them into one edit instead of emitting overlapping edits. Do not include large unchanged regions just to connect distant changes."
+            },
+            {
+              "name": "bash",
+              "description": "Execute a bash command in the current working directory. Returns combined stdout and stderr. Output is truncated to last 2000 lines or 50KB (whichever is hit first). If truncated, full output is saved to a temp file. Optionally provide a timeout in seconds."
+            }
+          ]
+        },
+        {
+          "name": "pages",
+          "tools": [
+            "pages_list",
+            "pages_read",
+            "pages_create",
+            "pages_update",
+            "pages_mkdir",
+            "pages_delete"
+          ],
+          "toolInfo": [
+            {
+              "name": "pages_list",
+              "description": "List markdown pages under pages/. Default: one level of pages and subfolders under path (stat only — use pages_read for body text). For a full stat index (mtime, size), pass index: true. Arbitrary workspace files: workspace_list."
+            },
+            {
+              "name": "pages_read",
+              "description": "Read one page. The .md extension is optional."
+            },
+            {
+              "name": "pages_create",
+              "description": "Create a new markdown page (and its folders). Fails if the page exists. Start the content with a '# Title' heading."
+            },
+            {
+              "name": "pages_update",
+              "description": "Replace the whole page or append to it with append=true. For a local change, when edit is available, use it on the page's absolute path under the workspace's pages directory, with edits: [{oldText, newText}], preserving all other bytes. Fails if the page does not exist."
+            },
+            {
+              "name": "pages_mkdir",
+              "description": "Create a folder under pages/ (and its parents), for example to keep it ready before filling it. pages_create makes folders on its own when needed."
+            },
+            {
+              "name": "pages_delete",
+              "description": "Delete a page. Folders left empty are removed."
+            }
+          ]
+        },
+        {
+          "name": "subagent",
+          "tools": [
+            "background_spawn",
+            "background_send",
+            "background_stop",
+            "background_status",
+            "subagent_run"
+          ],
+          "toolInfo": [
+            {
+              "name": "background_spawn",
+              "description": "Start a named subagent that works in the background while you keep talking to the user, and give it its first message. The name is how the operator finds it in Conversations, so make it say what it does. Each answer comes back to you as a queued follow-up message, after your current turn; you do not need to wait or poll. It persists: message it again with background_send. Stopping your own run does not stop it; use background_stop. At most 6 exist per conversation. Use subagent_run instead when you need the answer now."
+            },
+            {
+              "name": "background_send",
+              "description": "Send a background subagent another message. It steers the work in progress; followUp: true queues it after the current answer instead."
+            },
+            {
+              "name": "background_stop",
+              "description": "Abort a background subagent's current answer and tools and drop its queued messages. It stays usable."
+            },
+            {
+              "name": "background_status",
+              "description": "Report whether a background subagent is working or idle; every one of them when name is omitted."
+            },
+            {
+              "name": "subagent_run",
+              "description": "Delegate an independent task to a subagent and wait for its answer. For independent tasks, call subagent_run once per task in the same assistant response to run them concurrently; use background_spawn when work should continue while you keep talking. The start of task becomes the subagent's label in the operator's Conversations, so lead with a short title. For long files, read the rest with the read tool's offset argument when a result is truncated. preset names a model preset (models.presets in settings); omit it for models.subagent, or your own model when that is unset."
+            }
+          ]
+        },
+        {
+          "name": "cron",
+          "tools": [
+            "cron_run",
+            "cron_status",
+            "cron_history"
+          ],
+          "toolInfo": [
+            {
+              "name": "cron_run",
+              "description": "Submit a cron job's prompt into the root conversation now, queued after any live turn. Ignores the job's precondition."
+            },
+            {
+              "name": "cron_status",
+              "description": "Report the scheduler and every cron job: its schedule, when it last fired, when it is next due, and its last run."
+            },
+            {
+              "name": "cron_history",
+              "description": "List recent cron runs, newest first, optionally for one job."
+            }
+          ]
+        }
+      ],
+      "tools": [
+        "config_get",
+        "config_set",
+        "config_delete",
+        "config_describe",
+        "tasks_list",
+        "inbox_list",
+        "inbox_withdraw",
+        "snippets_list",
+        "snippets_get",
+        "snippets_set",
+        "snippets_delete",
+        "skills_list",
+        "skills_read",
+        "traces_report",
+        "context_info",
+        "context_compact",
+        "factory_reload",
+        "session_new",
+        "surface_push",
+        "entries_list",
+        "entries_summary",
+        "agent_get",
+        "factory_status",
+        "workspace_list",
+        "workspace_read",
+        "workspace_write",
+        "workspace_delete",
+        "workspace_upload",
+        "workspace_git_status",
+        "workspace_git_diff",
+        "conversation_branch",
+        "conversation_branches",
+        "conversation_archive",
+        "conversation_send",
+        "harness_list",
+        "models_catalog",
+        "prompt_read",
+        "prompt_write",
+        "prompts_list",
+        "prompts_set",
+        "prompts_reset",
+        "read",
+        "write",
+        "edit",
+        "bash",
+        "pages_list",
+        "pages_read",
+        "pages_create",
+        "pages_update",
+        "pages_mkdir",
+        "pages_delete",
+        "background_spawn",
+        "background_send",
+        "background_stop",
+        "background_status",
+        "subagent_run",
+        "cron_run",
+        "cron_status",
+        "cron_history"
+      ]
+    },
+    "raw": "pretty json"
+  },
+  "65 tool conversation_branches {}": {
+    "model": {
+      "roots": [
+        {
+          "conversationId": 1,
+          "kind": "root",
+          "label": "Lead",
+          "handle": "lead",
+          "children": []
+        }
+      ]
+    },
+    "raw": "pretty json"
+  },
+  "66 rpc workspace_git_status null": {
+    "threw": "not a git repository (or any of the parent directories): .git"
+  },
+  "67 rpc harness_list null": {
+    "extensions": [
+      {
+        "name": "factory",
+        "title": "Factory",
+        "description": "The agent's identity, mission and workspace from the swf install, then the workspace's SYSTEM_PROMPT.md, then enabled snippets. Its tools let the agent do anything you can do in this interface: settings, cron, themes, the UI, context, usage, sessions and restarts. Always on.",
+        "source": "built in",
+        "locked": true,
+        "enabled": true,
+        "tools": [
+          "config_get",
+          "config_set",
+          "config_delete",
+          "config_describe",
+          "tasks_list",
+          "inbox_list",
+          "inbox_withdraw",
+          "snippets_list",
+          "snippets_get",
+          "snippets_set",
+          "snippets_delete",
+          "skills_list",
+          "skills_read",
+          "traces_report",
+          "context_info",
+          "context_compact",
+          "factory_reload",
+          "session_new",
+          "surface_push",
+          "entries_list",
+          "entries_summary",
+          "agent_get",
+          "factory_status",
+          "workspace_list",
+          "workspace_read",
+          "workspace_write",
+          "workspace_delete",
+          "workspace_upload",
+          "workspace_git_status",
+          "workspace_git_diff",
+          "conversation_branch",
+          "conversation_branches",
+          "conversation_archive",
+          "conversation_send",
+          "harness_list",
+          "models_catalog",
+          "prompt_read",
+          "prompt_write",
+          "prompts_list",
+          "prompts_set",
+          "prompts_reset"
+        ]
+      },
+      {
+        "name": "coding-tools",
+        "title": "Coding tools",
+        "description": "pi's default tools: read, write, edit and bash, in the agent's workspace. Switch them off and the agent can no longer touch files or run commands.",
+        "source": "built in",
+        "locked": false,
+        "enabled": true,
+        "tools": [
+          "read",
+          "write",
+          "edit",
+          "bash"
+        ]
+      },
+      {
+        "name": "team",
+        "title": "Team",
+        "description": "Shared team and conversation prompt layers, plus Lead's instructions. Always on; renders only with a non-empty roster.",
+        "source": "built in",
+        "locked": true,
+        "enabled": false,
+        "tools": [
+          "team_agents",
+          "team_state",
+          "team_members",
+          "team_send",
+          "room_list",
+          "room_read",
+          "room_rename",
+          "room_close",
+          "team_ask",
+          "team_answer",
+          "team_status"
+        ]
+      },
+      {
+        "name": "pages",
+        "title": "Pages",
+        "description": "The agent keeps the list of folders and pages on the left current: it can list, read, create, update and delete markdown pages.",
+        "source": "built in",
+        "locked": false,
+        "enabled": true,
+        "tools": [
+          "pages_list",
+          "pages_read",
+          "pages_create",
+          "pages_update",
+          "pages_mkdir",
+          "pages_delete"
+        ]
+      },
+      {
+        "name": "subagent",
+        "title": "Subagents",
+        "description": "The agent can delegate a task to a cheaper subagent and get its answer back, or keep named subagents working in the background, with the child's transcript shown under the call.",
+        "source": "built in",
+        "locked": false,
+        "enabled": true,
+        "tools": [
+          "background_spawn",
+          "background_send",
+          "background_stop",
+          "background_status",
+          "subagent_run"
+        ]
+      },
+      {
+        "name": "cron",
+        "title": "Cron",
+        "description": "The scheduled-job capability: one durable scheduler sends configured job prompts on schedule and survives restarts. An empty job list does not disable this extension; set settings.extensions.cron to false to remove its tools and stop scheduled jobs.",
+        "source": "built in",
+        "locked": false,
+        "enabled": true,
+        "tools": [
+          "cron_run",
+          "cron_status",
+          "cron_history"
+        ]
+      }
+    ],
+    "errors": [],
+    "directory": "harness_engineering/"
+  },
+  "68 rpc agent_get null": {
+    "model": {
+      "provider": "faux",
+      "modelId": "faux-1"
+    },
+    "thinkingLevel": "off",
+    "maxTurns": 8,
+    "cwd": null,
+    "extensions": [
+      {
+        "name": "factory",
+        "tools": [
+          "config_get",
+          "config_set",
+          "config_delete",
+          "config_describe",
+          "tasks_list",
+          "inbox_list",
+          "inbox_withdraw",
+          "snippets_list",
+          "snippets_get",
+          "snippets_set",
+          "snippets_delete",
+          "skills_list",
+          "skills_read",
+          "traces_report",
+          "context_info",
+          "context_compact",
+          "factory_reload",
+          "session_new",
+          "surface_push",
+          "entries_list",
+          "entries_summary",
+          "agent_get",
+          "factory_status",
+          "workspace_list",
+          "workspace_read",
+          "workspace_write",
+          "workspace_delete",
+          "workspace_upload",
+          "workspace_git_status",
+          "workspace_git_diff",
+          "conversation_branch",
+          "conversation_branches",
+          "conversation_archive",
+          "conversation_send",
+          "harness_list",
+          "models_catalog",
+          "prompt_read",
+          "prompt_write",
+          "prompts_list",
+          "prompts_set",
+          "prompts_reset"
+        ],
+        "toolInfo": [
+          {
+            "name": "config_get",
+            "description": "Read one key of the factory's configuration, or the whole document when key is omitted."
+          },
+          {
+            "name": "config_set",
+            "description": "Write one key of the factory's configuration. To disable scheduled-job capability, set settings.extensions.cron to false; this is separate from the cron.json jobs list. The change is validated, written atomically, and applied before this call returns."
+          },
+          {
+            "name": "config_delete",
+            "description": "Remove one key from the factory's configuration. The change is applied before this call returns."
+          },
+          {
+            "name": "config_describe",
+            "description": "List a configuration domain's keys with their types and meanings. key filters by prefix."
+          },
+          {
+            "name": "tasks_list",
+            "description": "List the factory's live durable tasks: the cron scheduler, running model runs and tool calls, subagents, and compactions. Shows status, owner, what each waits on and when sleepers wake."
+          },
+          {
+            "name": "inbox_list",
+            "description": "List the messages queued for a conversation: steers and follow-ups waiting for its current run."
+          },
+          {
+            "name": "inbox_withdraw",
+            "description": "Withdraw a queued message by its id, from the conversation it is queued in, before it is placed."
+          },
+          {
+            "name": "snippets_list",
+            "description": "List prompt snippets: inline sections in the agent's SYSTEM_PROMPT.md and files in .swf/snippets/, the same union compose uses."
+          },
+          {
+            "name": "snippets_get",
+            "description": "Read one prompt snippet file."
+          },
+          {
+            "name": "snippets_set",
+            "description": "Create or replace a prompt snippet: a named piece of system prompt. Switch one on or off with config_set settings snippets.<name>. A change applies from the next request."
+          },
+          {
+            "name": "snippets_delete",
+            "description": "Delete a prompt snippet file."
+          },
+          {
+            "name": "skills_list",
+            "description": "List the skills library (settings skillsDir, <name>/SKILL.md): name, description and token estimate of each. Pin one into the system prompt with config_set settings pinnedSkills; the human invokes one by typing /name in the composer."
+          },
+          {
+            "name": "skills_read",
+            "description": "Read one skill's SKILL.md from the skills library, frontmatter included."
+          },
+          {
+            "name": "traces_report",
+            "description": "Report this session's usage and cost per model and per tool (tokens in/out, cache reads and writes, cache hit rate, dollars), straight from the harness's usage accounting."
+          },
+          {
+            "name": "context_info",
+            "description": "Report context usage: tokens in context, the model's context window, percent, compaction thresholds."
+          },
+          {
+            "name": "context_compact",
+            "description": "Start a manual compaction. The summary is placed at the next turn boundary."
+          },
+          {
+            "name": "factory_reload",
+            "description": "In development, typecheck and build the factory source before restarting. In hosted production, keep the installed source immutable and dry-load workspace harness_engineering/ without rebuilding it. On failure, return the command and its errors without restarting or reverting your edits. Run tests before calling. The conversation and current run survive the restart. After this call returns Reloaded, verify the change."
+          },
+          {
+            "name": "session_new",
+            "description": "Start a new session: the model's context is reset and your run continues in the fresh context, starting from your handoff note. Write the note for yourself: what you are doing, what is done, what to do next. Page contents, settings and files are not affected. The UI's New session button calls this without a note and resets the active agent's conversation."
+          },
+          {
+            "name": "surface_push",
+            "description": "Push a document to the Agent surface view, or save it as a file under pages/; one call does one of the two. blocks is a list of {kind:\"text\", text} or {kind:\"heading\", text} or {kind:\"fields\", rows:[{label, value}]} or {kind:\"markdown\", markdown} or {kind:\"status\", label, tone, detail?} or {kind:\"callout\", tone, title?, markdown} or {kind:\"section\", title, blocks:[leaf]}. tone is neutral, accent, success, danger. A section's blocks are leaves, not sections. Set focus true to open the Agent surface view, or the saved surface file when path is set. Optional path writes a validated document to pages/ as a \".surface.json\" file (same unread dot as pages) and does not push it to the Agent surface view. Without path, the document is pushed to the Agent surface view and nothing is written to disk. To do both, call twice: once without path, once with path."
+          },
+          {
+            "name": "entries_list",
+            "description": "Page through a conversation's transcript entries, as the transcript view loads earlier ones."
+          },
+          {
+            "name": "entries_summary",
+            "description": "Compact one-line-per-entry timeline for a conversation (id, at, kind, role, toolName, isError, bytes, preview, childConvId/taskId). Filters: kinds, toolName, errorsOnly, search, minEntryId, maxEntryId, order, limit (default 50). Default conv is the calling conversation, or root. For one full entry use entries_list with minEntryId=maxEntryId=id and limit 1."
+          },
+          {
+            "name": "agent_get",
+            "description": "Report a conversation's resolved agent: model, thinking level, extensions, and every tool grouped by extension. Root unless conv names another."
+          },
+          {
+            "name": "factory_status",
+            "description": "Report the running factory: root conversation id, boot time, configured providers, configuration problems, running source revision, recent harness fault reports, and how far the code is ahead of the last known-good commit."
+          },
+          {
+            "name": "workspace_list",
+            "description": "List files and folders under a workspace path. Default path is the workspace root and default depth is one level (immediate children only). Set path to walk a subfolder. When truncated is true, narrow path or depth and list again."
+          },
+          {
+            "name": "workspace_read",
+            "description": "Read one workspace file as the file browser opens it: its text, or a note that it is binary."
+          },
+          {
+            "name": "workspace_write",
+            "description": "Write a text file in the workspace, replacing it if it exists."
+          },
+          {
+            "name": "workspace_delete",
+            "description": "Delete a workspace file, or a folder with everything in it."
+          },
+          {
+            "name": "workspace_upload",
+            "description": "Write a workspace file from base64 bytes, as the Upload button does."
+          },
+          {
+            "name": "workspace_git_status",
+            "description": "List the workspace files git reports as changed."
+          },
+          {
+            "name": "workspace_git_diff",
+            "description": "Read git's diff of one workspace file."
+          },
+          {
+            "name": "conversation_branch",
+            "description": "Start a new conversation to edit a prompt or ask a side question during a live run. The source keeps running. For edit, `prompt` is the id of a user prompt (kind pi.user) in the source conversation. Entry ids are global across the factory. List the source's entries with entries_list { conv, query: { order: \"ascending\" }, limit } for oldest first; the default order is descending, newest first."
+          },
+          {
+            "name": "conversation_branches",
+            "description": "Report the conversation tree: Lead and each team member root, then each helper conversation as its own root (labeled with its background_spawn name or the start of its subagent_run task, with the conversation that spawned it), each with its branches."
+          },
+          {
+            "name": "conversation_archive",
+            "description": "Archive or unarchive a branch or helper root conversation so it hides from default conversation lists until Show archived."
+          },
+          {
+            "name": "conversation_send",
+            "description": "Send your result to the branch's immediate source. Supply the exact answer text. The input waits if the source is busy."
+          },
+          {
+            "name": "harness_list",
+            "description": "List every installed extension: what it is for, where it comes from, whether it is on, its tools, and the harness_engineering/ modules that failed to load."
+          },
+          {
+            "name": "models_catalog",
+            "description": "Chat models with capabilities and prices. Prefer summary true or no arguments: compact facet histograms, no models array. Narrow with search, refs, or filters plus limit and offset. context_wrecker true is the uncapped matrix dump (avoid unless you truly need every row). refresh true waits for a fresh OpenRouter fetch."
+          },
+          {
+            "name": "prompt_read",
+            "description": "Read your own SYSTEM_PROMPT.md body. Pass include: [\"base\"] and/or [\"rendered\"] for the install base or the full composed prompt."
+          },
+          {
+            "name": "prompt_write",
+            "description": "Replace your own SYSTEM_PROMPT.md. The next request uses the new text."
+          },
+          {
+            "name": "prompts_list",
+            "description": "List an agent's prompt layers. Default is inventory only (names, kinds, paths, char estimates). Pass detail: true for rendered text and raw templates."
+          },
+          {
+            "name": "prompts_set",
+            "description": "Set an editable agent prompt layer. Changes apply on the next request."
+          },
+          {
+            "name": "prompts_reset",
+            "description": "Reset an editable agent prompt layer to its shipped text."
+          }
+        ]
+      },
+      {
+        "name": "coding-tools",
+        "tools": [
+          "read",
+          "write",
+          "edit",
+          "bash"
+        ],
+        "toolInfo": [
+          {
+            "name": "read",
+            "description": "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete."
+          },
+          {
+            "name": "write",
+            "description": "Write content to a file. Creates the file if it doesn't exist, overwrites if it does. Automatically creates parent directories."
+          },
+          {
+            "name": "edit",
+            "description": "Edit a single file using exact text replacement. Every edits[].oldText must match a unique, non-overlapping region of the original file. If two changes affect the same block or nearby lines, merge them into one edit instead of emitting overlapping edits. Do not include large unchanged regions just to connect distant changes."
+          },
+          {
+            "name": "bash",
+            "description": "Execute a bash command in the current working directory. Returns combined stdout and stderr. Output is truncated to last 2000 lines or 50KB (whichever is hit first). If truncated, full output is saved to a temp file. Optionally provide a timeout in seconds."
+          }
+        ]
+      },
+      {
+        "name": "pages",
+        "tools": [
+          "pages_list",
+          "pages_read",
+          "pages_create",
+          "pages_update",
+          "pages_mkdir",
+          "pages_delete"
+        ],
+        "toolInfo": [
+          {
+            "name": "pages_list",
+            "description": "List markdown pages under pages/. Default: one level of pages and subfolders under path (stat only — use pages_read for body text). For a full stat index (mtime, size), pass index: true. Arbitrary workspace files: workspace_list."
+          },
+          {
+            "name": "pages_read",
+            "description": "Read one page. The .md extension is optional."
+          },
+          {
+            "name": "pages_create",
+            "description": "Create a new markdown page (and its folders). Fails if the page exists. Start the content with a '# Title' heading."
+          },
+          {
+            "name": "pages_update",
+            "description": "Replace the whole page or append to it with append=true. For a local change, when edit is available, use it on the page's absolute path under the workspace's pages directory, with edits: [{oldText, newText}], preserving all other bytes. Fails if the page does not exist."
+          },
+          {
+            "name": "pages_mkdir",
+            "description": "Create a folder under pages/ (and its parents), for example to keep it ready before filling it. pages_create makes folders on its own when needed."
+          },
+          {
+            "name": "pages_delete",
+            "description": "Delete a page. Folders left empty are removed."
+          }
+        ]
+      },
+      {
+        "name": "subagent",
+        "tools": [
+          "background_spawn",
+          "background_send",
+          "background_stop",
+          "background_status",
+          "subagent_run"
+        ],
+        "toolInfo": [
+          {
+            "name": "background_spawn",
+            "description": "Start a named subagent that works in the background while you keep talking to the user, and give it its first message. The name is how the operator finds it in Conversations, so make it say what it does. Each answer comes back to you as a queued follow-up message, after your current turn; you do not need to wait or poll. It persists: message it again with background_send. Stopping your own run does not stop it; use background_stop. At most 6 exist per conversation. Use subagent_run instead when you need the answer now."
+          },
+          {
+            "name": "background_send",
+            "description": "Send a background subagent another message. It steers the work in progress; followUp: true queues it after the current answer instead."
+          },
+          {
+            "name": "background_stop",
+            "description": "Abort a background subagent's current answer and tools and drop its queued messages. It stays usable."
+          },
+          {
+            "name": "background_status",
+            "description": "Report whether a background subagent is working or idle; every one of them when name is omitted."
+          },
+          {
+            "name": "subagent_run",
+            "description": "Delegate an independent task to a subagent and wait for its answer. For independent tasks, call subagent_run once per task in the same assistant response to run them concurrently; use background_spawn when work should continue while you keep talking. The start of task becomes the subagent's label in the operator's Conversations, so lead with a short title. For long files, read the rest with the read tool's offset argument when a result is truncated. preset names a model preset (models.presets in settings); omit it for models.subagent, or your own model when that is unset."
+          }
+        ]
+      },
+      {
+        "name": "cron",
+        "tools": [
+          "cron_run",
+          "cron_status",
+          "cron_history"
+        ],
+        "toolInfo": [
+          {
+            "name": "cron_run",
+            "description": "Submit a cron job's prompt into the root conversation now, queued after any live turn. Ignores the job's precondition."
+          },
+          {
+            "name": "cron_status",
+            "description": "Report the scheduler and every cron job: its schedule, when it last fired, when it is next due, and its last run."
+          },
+          {
+            "name": "cron_history",
+            "description": "List recent cron runs, newest first, optionally for one job."
+          }
+        ]
+      }
+    ],
+    "tools": [
+      "config_get",
+      "config_set",
+      "config_delete",
+      "config_describe",
+      "tasks_list",
+      "inbox_list",
+      "inbox_withdraw",
+      "snippets_list",
+      "snippets_get",
+      "snippets_set",
+      "snippets_delete",
+      "skills_list",
+      "skills_read",
+      "traces_report",
+      "context_info",
+      "context_compact",
+      "factory_reload",
+      "session_new",
+      "surface_push",
+      "entries_list",
+      "entries_summary",
+      "agent_get",
+      "factory_status",
+      "workspace_list",
+      "workspace_read",
+      "workspace_write",
+      "workspace_delete",
+      "workspace_upload",
+      "workspace_git_status",
+      "workspace_git_diff",
+      "conversation_branch",
+      "conversation_branches",
+      "conversation_archive",
+      "conversation_send",
+      "harness_list",
+      "models_catalog",
+      "prompt_read",
+      "prompt_write",
+      "prompts_list",
+      "prompts_set",
+      "prompts_reset",
+      "read",
+      "write",
+      "edit",
+      "bash",
+      "pages_list",
+      "pages_read",
+      "pages_create",
+      "pages_update",
+      "pages_mkdir",
+      "pages_delete",
+      "background_spawn",
+      "background_send",
+      "background_stop",
+      "background_status",
+      "subagent_run",
+      "cron_run",
+      "cron_status",
+      "cron_history"
+    ]
+  },
+  "69 rpc entries_list {\"conv\":\"root\",\"query\":{},\"limit\":5}": {
+    "items": []
+  },
+  "70 rpc entries_summary {\"conv\":\"root\",\"limit\":5}": {
+    "items": []
+  },
+  "71 rpc factory_status null": {
+    "rootId": "<number>",
+    "bootedAt": "<number>",
+    "providers": [],
+    "problems": {},
+    "swfGood": "<object>",
+    "revision": "<string>",
+    "recentReports": []
+  },
+  "72 tool tasks_list {}": [
+    "id,kind,label,conversationId,owner,background,abortRequested,status,phase,until,waitingOn,blocked,conversations"
+  ],
+  "73 rpc tasks_list": [
+    "id,kind,label,conversationId,owner,background,abortRequested,status,phase,until,waitingOn,blocked,conversations"
+  ],
+  "74 tool cron_run {\"key\":\"pulse\"}": {
+    "model": {
+      "ok": true,
+      "key": "pulse",
+      "value": {
+        "job": "pulse",
+        "requestId": "<string>"
+      }
+    },
+    "raw": "pretty json"
+  },
+  "75 rpc cron_run {\"key\":\"pulse\"}": {
+    "ok": true,
+    "key": "pulse",
+    "value": {
+      "job": "pulse",
+      "requestId": "<string>"
+    }
+  },
+  "76 tool surface_push {\"blocks\":[{\"kind\":\"text\",\"text\":\"hi\"}]}": {
+    "model": {
+      "ok": true,
+      "saved": false,
+      "pushed": true,
+      "focus": false
+    },
+    "raw": "pretty json"
+  },
+  "77 rpc surface_push {\"blocks\":[{\"kind\":\"text\",\"text\":\"hi\"}],\"path\":\"hub/today.surface.json\"}": {
+    "ok": true,
+    "path": "pages/hub/today.surface.json",
+    "saved": true,
+    "pushed": false,
+    "focus": false
+  },
+  "78 rpc surface_push {\"blocks\":[{\"kind\":\"fields\"}]}": {
+    "threw": "surface document rejected: a block does not match its kind"
+  },
+  "79 rpc background_status null": {
+    "threw": "background_status runs only as an agent's tool call"
+  },
+  "80 rpc background_spawn {\"name\":\"reader\"}": {
+    "threw": "background_spawn needs message"
+  },
+  "81 rpc subagent_run {\"task\":\"x\"}": {
+    "threw": "subagent_run runs only as an agent's tool call"
+  },
+  "82 tool conversation_send {\"conv\":1,\"nonce\":\"main\",\"answer\":\"a result\"}": {
+    "threw": "conversation 1 is not a branch"
+  },
+  "83 rpc conversation_send {\"conv\":1,\"nonce\":\"main\",\"answer\":\"a result\"}": {
+    "threw": "conversation 1 is not a branch"
+  }
+}

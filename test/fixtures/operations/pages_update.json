@@ -1,0 +1,32 @@
+{
+  "operation": "pages_update",
+  "bootstrap": {
+    "files": {
+      "pages/cookbook/edit.md": "# Edit me\n\nOriginal.\n"
+    }
+  },
+  "cases": [
+    {
+      "name": "replace body",
+      "callers": ["agent", "browser"],
+      "request": {
+        "path": "cookbook/edit",
+        "content": "# Edit me\n\nReplaced.\n"
+      },
+      "expectKeys": ["/path", "/title", "/excerpt"],
+      "expectValues": { "/path": "cookbook/edit.md", "/title": "Edit me", "/excerpt": "Replaced." },
+      "note": "Default is full replace. Prefer edit tool on the absolute path for small patches."
+    },
+    {
+      "name": "append lines",
+      "callers": ["agent", "browser"],
+      "request": {
+        "path": "cookbook/edit",
+        "content": "- appended\n",
+        "append": true
+      },
+      "expectKeys": ["/path", "/excerpt"],
+      "note": "append=true concatenates after existing bytes; use pages_read to verify when needed."
+    }
+  ]
+}

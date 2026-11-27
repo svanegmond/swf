@@ -1,0 +1,24 @@
+{
+  "operation": "surface_push",
+  "cases": [
+    {
+      "name": "push text to agent surface",
+      "callers": ["agent", "browser"],
+      "request": { "blocks": [{ "kind": "text", "text": "cookbook" }] },
+      "expectKeys": ["/ok", "/pushed", "/saved", "/focus"],
+      "expectValues": { "/ok": true, "/pushed": true, "/saved": false, "/focus": false },
+      "note": "No path: live push to the Agent surface view, nothing written to pages/."
+    },
+    {
+      "name": "save surface file only",
+      "callers": ["agent", "browser"],
+      "request": {
+        "blocks": [{ "kind": "text", "text": "saved doc" }],
+        "path": "examples/cookbook.surface.json"
+      },
+      "expectKeys": ["/ok", "/path", "/pushed", "/saved"],
+      "expectValues": { "/ok": true, "/pushed": false, "/saved": true },
+      "note": "path saves under pages/ as .surface.json; does not push to the live surface."
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "operation": "pages_delete",
+  "bootstrap": {
+    "files": {
+      "pages/cookbook/remove.md": "# Remove\n\nGone.\n"
+    }
+  },
+  "cases": [
+    {
+      "name": "delete page",
+      "callers": ["agent", "browser"],
+      "request": { "path": "cookbook/remove" },
+      "expectKeys": ["/path"],
+      "expectValues": { "/path": "cookbook/remove.md" },
+      "note": "Removes the file and prunes empty parent folders under pages/. Irreversible."
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+.git
+.cursor
+.claude
+.ori
+.local
+_worktrees
+node_modules
+client/dist
+client/dist.tmp
+coverage
+.vitest
+.turbo
+tmp
+logs
+proof
+factory.sqlite
+factory.sqlite-*
+.swf
+# Do not send unmigrated factory data to the build context.
+pages
+*.log
+.swf-container-marker
+agent-transcripts
+**/.DS_Store
+README.md
+deploy/README.md
+container/README.md

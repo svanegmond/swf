@@ -1,0 +1,330 @@
+import { copyJson, type Context } from "@earendil-works/chord";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import {
+  AgentDoc,
+  defineDoc,
+  LiveDoc,
+  ROOT_CONVERSATION_ID,
+  type ConversationId,
+  type Cursor,
+  type EntryId,
+  type Harness,
+  type Tx,
+} from "@earendil-works/pi-durable";
+import {
+  BRANCH_SEND_KIND,
+  type BranchArgs,
+  type BranchResult,
+  type BranchNode,
+  type BranchTree,
+  type RootNode,
+  type SendArgs,
+  type SendReceipt,
+} from "../shared/branches.ts";
+import { humanInput } from "./chat-submit.ts";
+import { textOf } from "./message-text.ts";
+import { AgentRoots, agentRootOf, archiveAgentRoot, backfillAgentRoots, resolveSpawnEntry, ensureAgentRootsDoc, watchAgentRoots } from "./agent-roots.ts";
+import type { EffectiveSettings } from "./effective-settings.ts";
+import type { InputCaptures } from "./input-captures.ts";
+import { TeamAgents } from "./team.ts";
+import type { WorkspaceService } from "./workspace.ts";
+
+export type BranchFacts = Readonly<{
+  kind: BranchArgs["kind"];
+  anchor: EntryId;
+  requestId: string;
+  source?: ConversationId;
+  logicalSource?: ConversationId;
+  archived?: boolean;
+}>;
+
+/** swf facts per branch conversation, keyed by conversation id. Session scope: forks do not copy it and resets leave it. */
+export const Branches = defineDoc<Record<string, BranchFacts>>({
+  kind: "swf.branches",
+  version: 1,
+  scope: "session",
+  initial: () => ({}),
+  checkpointWhen: () => true,
+});
+
+const LABEL_MAX = 42;
+const ownerless = { ownership: { kind: "ownerless" } } as const;
+
+async function sourceOf(tx: Tx, id: ConversationId, facts: BranchFacts): Promise<ConversationId> {
+  const source = facts.source ?? (await tx.conversation(id))?.parent?.conversationId ?? facts.logicalSource;
+  if (source === undefined) throw new Error(`branch ${id} has neither a durable parent nor a logical source`);
+  return source;
+}
+
+async function branchOf(tx: Tx, id: ConversationId): Promise<{ facts: BranchFacts; source: ConversationId } | undefined> {
+  const facts = (await tx.doc(Branches))[id];
+  return facts === undefined ? undefined : { facts, source: await sourceOf(tx, id, facts) };
+}
+
+function labelFrom(text: string): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  if (flat.length === 0) return "untitled";
+  if (flat.length <= LABEL_MAX) return flat;
+  return `${flat.slice(0, LABEL_MAX - 3)}...`;
+}
+
+type BranchRow = Readonly<{
+  id: ConversationId;
+  kind: BranchFacts["kind"];
+  anchor: number;
+  source: ConversationId;
+  prompt: EntryId;
+  label: string;
+  anchorLabel: string;
+  archived?: boolean;
+}>;
+
+async function newestUserTurn(tx: Tx, source: ConversationId): Promise<EntryId | undefined> {
+  let cursor: Cursor | undefined;
+  for (;;) {
+    const page = await tx.scanEntries({ conversationId: source, order: "descending" }, 100, cursor);
+    const user = page.items.find((entry) => entry.kind === "pi.user");
+    if (user) return user.id;
+    if (page.next === undefined) return undefined;
+    cursor = page.next;
+  }
+}
+
+async function forkPoint(tx: Tx, source: ConversationId, args: BranchArgs): Promise<{ anchor: EntryId; cutoff?: EntryId }> {
+  if (args.kind === "aside") {
+    const { run } = await tx.doc(LiveDoc, source);
+    if (run === undefined) throw new Error("no live run");
+    const anchor = run.first ?? await newestUserTurn(tx, source);
+    if (anchor === undefined) throw new Error("no user turn");
+    return { anchor, cutoff: anchor };
+  }
+  const { items: [entry, prior] } = await tx.scanEntries({ conversationId: source, maxEntryId: args.prompt as EntryId, order: "descending" }, 2);
+  if (entry?.id !== args.prompt) throw new Error(`entry ${args.prompt} is not in conversation ${source}`);
+  if (entry.kind !== "pi.user") throw new Error(`entry ${args.prompt} is not a user prompt`);
+  return { anchor: entry.id, cutoff: prior?.id };
+}
+
+export class BranchService {
+  readonly #harness: Harness;
+  readonly #effective: EffectiveSettings;
+  readonly #workspace: WorkspaceService;
+  readonly #captures: InputCaptures;
+
+  constructor(harness: Harness, effective: EffectiveSettings, workspace: WorkspaceService, captures: InputCaptures) {
+    this.#harness = harness;
+    this.#effective = effective;
+    this.#workspace = workspace;
+    this.#captures = captures;
+  }
+
+  async branch(args: BranchArgs, source: ConversationId): Promise<BranchResult> {
+    const content = humanInput(this.#workspace, this.#captures, this.#effective.settings.skillsDir, args.content);
+    const { id, facts } = await this.#harness.commit(async (tx) => {
+      const record = await tx.conversation(source);
+      if (record === undefined) throw new Error(`no conversation ${source}`);
+      if (record.owner !== undefined && (await agentRootOf(tx, source)) === undefined) {
+        throw new Error("cannot branch a task-owned conversation");
+      }
+      const { anchor, cutoff } = await forkPoint(tx, source, args);
+      const agent = cutoff === undefined ? copyJson(await tx.doc(AgentDoc, source)) : undefined;
+      const target = cutoff === undefined ? await tx.createConversation(ownerless) : await tx.forkConversation(source, cutoff, ownerless);
+      if (agent !== undefined) Object.assign(await tx.doc(AgentDoc, target.id), agent);
+      const facts: Omit<BranchFacts, "requestId"> = { kind: args.kind, anchor, source };
+      return { id: target.id, facts };
+    }, BACKGROUND_CONTEXT);
+
+    // Opening submit must use a Conversation handle from outside this commit; handle.submit(tx) must precede
+    // table writes (pi-durable ReadAfterWrite). Fork/create and submit cannot share one Harness.commit.
+    const target = await this.#harness.conversation(id, BACKGROUND_CONTEXT);
+    if (target === undefined) throw new Error(`no branch target ${id}`);
+    const requestId = `branch:${id}`;
+    await this.#harness.commit(async (tx) => {
+      await target.submit(tx, { type: "input", content, requestId });
+      (await tx.doc(Branches))[id] = { ...facts, requestId };
+    }, BACKGROUND_CONTEXT);
+    return { conv: id };
+  }
+
+  async send({ conv, nonce, answer, note }: SendArgs & { conv: ConversationId; nonce: string }): Promise<SendReceipt> {
+    const sourceId = await this.#harness.commit(async (tx) => {
+      const branch = await branchOf(tx, conv);
+      if (branch === undefined) throw new Error(`conversation ${conv} is not a branch`);
+      return branch.source;
+    }, BACKGROUND_CONTEXT);
+    const source = await this.#harness.conversation(sourceId, BACKGROUND_CONTEXT);
+    if (source === undefined) throw new Error(`no conversation ${sourceId}`);
+    const trimmed = note?.trim();
+    const content = this.#captures.redact(trimmed ? `**Note:** ${trimmed}\n\n${answer}` : answer);
+    const id = await this.#harness.commit((tx) => source.submit(tx, {
+      type: "input",
+      content,
+      requestId: `branch-send:${conv}:${nonce}`,
+      whenBusy: "followUp",
+      entry: { kind: BRANCH_SEND_KIND, data: { branch: conv } },
+    }), BACKGROUND_CONTEXT);
+    const submission = await (await this.#harness.submission(id, BACKGROUND_CONTEXT))!.status(BACKGROUND_CONTEXT);
+    return {
+      source: submission.conversationId,
+      submission: submission.id,
+      state: submission.status === "queued" ? "queued" : submission.entry === undefined ? "withdrawn" : "delivered",
+    };
+  }
+
+  promptVars(id: ConversationId, context: Context): Promise<Record<string, string> | undefined> {
+    return this.#harness.commit(async (tx) => {
+      const branch = await branchOf(tx, id);
+      if (branch === undefined) return undefined;
+      const { facts: { kind, anchor }, source } = branch;
+      const asideNote = kind === "aside"
+        ? ` Conversation ${source} is still handling the last request before your side question; do not carry it out. Answer only the side question.`
+        : "";
+      return { kind, source: String(source), anchor: String(anchor), asideNote };
+    }, context);
+  }
+
+  async archive(conv: ConversationId, archived = true): Promise<{ ok: true; conv: ConversationId; archived: boolean }> {
+    await this.#harness.commit(async (tx) => {
+      const branches = await tx.doc(Branches);
+      const branch = branches[conv];
+      if (branch !== undefined) {
+        const { archived: _, ...rest } = branch;
+        branches[conv] = archived ? { ...rest, archived: true } : rest;
+        return;
+      }
+      if (await archiveAgentRoot(tx, conv, archived)) return;
+      throw new Error(`conversation ${conv} is not a branch or helper root`);
+    }, BACKGROUND_CONTEXT);
+    return { ok: true, conv, archived };
+  }
+
+  async tree(showArchived = false): Promise<BranchTree> {
+    const teamIndex = (await this.#harness.snapshot(TeamAgents, BACKGROUND_CONTEXT)) ?? {};
+    return this.#harness.commit(async (tx) => {
+      await backfillAgentRoots(tx);
+      let hasArchived = false;
+      const rows: BranchRow[] = [];
+      for (const [key, facts] of Object.entries(await tx.doc(Branches))) {
+        const id = Number(key) as ConversationId;
+        const submission = await tx.submissionByRequest(id, facts.requestId);
+        const prompt = submission?.entry === undefined ? undefined : await tx.entry(submission.entry);
+        if (prompt === undefined) continue;
+        if (facts.archived) {
+          hasArchived = true;
+          if (!showArchived) continue;
+        }
+        const anchor = await tx.entry(facts.anchor);
+        rows.push({
+          id,
+          kind: facts.kind,
+          anchor: facts.anchor,
+          source: await sourceOf(tx, id, facts),
+          prompt: prompt.id,
+          label: labelFrom(textOf(prompt.model?.[0])),
+          anchorLabel: anchor === undefined ? "untitled" : labelFrom(textOf(anchor.model?.[0])),
+          ...(facts.archived ? { archived: true } : {}),
+        });
+      }
+      const bySource = new Map<number, BranchRow[]>();
+      for (const row of rows) {
+        const siblings = bySource.get(row.source);
+        if (siblings === undefined) bySource.set(row.source, [row]);
+        else siblings.push(row);
+      }
+      const childrenOf = (id: number): BranchNode[] =>
+        [...(bySource.get(id) ?? [])]
+          .sort((left, right) => left.id - right.id)
+          .map((row) => ({
+            conversationId: row.id,
+            kind: row.kind,
+            anchor: row.anchor,
+            source: id,
+            prompt: row.prompt,
+            label: row.label,
+            anchorLabel: row.anchorLabel,
+            children: childrenOf(row.id),
+            ...(row.archived ? { archived: true } : {}),
+          }));
+      const memberRoots: RootNode[] = [];
+      for (const [handle, member] of Object.entries(this.#effective.settings.team.members)) {
+        const id = teamIndex[handle];
+        if (id === undefined) continue;
+        memberRoots.push({
+          conversationId: id,
+          kind: "root",
+          label: member.name,
+          handle,
+          children: childrenOf(id),
+        });
+      }
+      const agentRoots: RootNode[] = [];
+      for (const [key, row] of Object.entries(await tx.doc(AgentRoots))) {
+        if (row.archived) {
+          hasArchived = true;
+          if (!showArchived) continue;
+        }
+        const id = Number(key) as ConversationId;
+        const spawnEntryId = await resolveSpawnEntry(tx, row);
+        agentRoots.push({
+          conversationId: id,
+          kind: "root",
+          label: row.label,
+          children: childrenOf(id),
+          spawnParentId: row.spawnLeadId,
+          ...(spawnEntryId !== 0 ? { spawnEntryId } : {}),
+          ...(row.spawnAnchorLabel === undefined ? {} : { spawnAnchorLabel: row.spawnAnchorLabel }),
+          ...(row.archived ? { archived: true } : {}),
+        });
+      }
+      agentRoots.sort((left, right) => left.conversationId - right.conversationId);
+      const lead: RootNode = {
+        conversationId: ROOT_CONVERSATION_ID,
+        kind: "root",
+        label: "Lead",
+        handle: "lead",
+        children: childrenOf(ROOT_CONVERSATION_ID),
+      };
+      const branchIds: ConversationId[] = rows.map((row) => row.id as ConversationId);
+      const rootIds: ConversationId[] = [
+        ROOT_CONVERSATION_ID as ConversationId,
+        ...memberRoots.map((root) => root.conversationId as ConversationId),
+        ...agentRoots.map((root) => root.conversationId as ConversationId),
+        ...branchIds,
+      ];
+      const inTree = new Set<ConversationId>(rootIds);
+      const otherRoots: RootNode[] = [...new Set(rows.map((row) => row.source as ConversationId))]
+        .filter((id) => !inTree.has(id))
+        .sort((left, right) => left - right)
+        .map((id): RootNode => ({
+          conversationId: id,
+          kind: "root" as const,
+          label: Object.keys(teamIndex).find((handle) => teamIndex[handle] === id) ?? `Conversation ${id}`,
+          children: childrenOf(id),
+        }));
+      return {
+        roots: [lead, ...memberRoots, ...agentRoots, ...otherRoots],
+        ...(hasArchived ? { hasArchived: true } : {}),
+      };
+    }, BACKGROUND_CONTEXT);
+  }
+
+  /** Starts the facts document, backfills missing branch sources, and returns its durable watch. */
+  async watch() {
+    await this.#harness.commit(async (tx) => {
+      const branches = await tx.doc(Branches);
+      for (const [key, facts] of Object.entries(branches)) {
+        if (facts.source === undefined) {
+          branches[key] = { ...facts, source: await sourceOf(tx, Number(key) as ConversationId, facts) };
+        }
+      }
+      await tx.doc(AgentRoots);
+    }, BACKGROUND_CONTEXT);
+    const feed = await this.#harness.watchDoc(Branches, BACKGROUND_CONTEXT);
+    if (feed === undefined) throw new Error("swf.branches was not initialized");
+    return feed;
+  }
+
+  async watchAgentRoots() {
+    await ensureAgentRootsDoc(this.#harness);
+    return watchAgentRoots(this.#harness);
+  }
+}
