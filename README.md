@@ -8,8 +8,6 @@ Companion credential boundary: [egress-router](https://github.com/svanegmond/egr
 
 ![Agent working: OpenCode Go turn with tool calls while the page updates](docs/images/working.jpg)
 
-![After the run: pages edited and created beside the transcript](docs/images/pages-and-agent.jpg)
-
 ![Settings: model, presets, and subagent routing](docs/images/settings.jpg)
 
 ## Stack
