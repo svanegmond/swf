@@ -6,6 +6,10 @@ Companion credential boundary: [egress-router](https://github.com/svanegmond/egr
 
 **Keywords:** durable agents, pi-durable, pi-ai, agent harness, TypeScript, Node.js, Vite, React, WebSocket RPC, tool registry, extension system, task graph, compaction, cron, OAuth, OpenRouter, Anthropic, OpenAI Codex, OpenCode Go, Google APIs, Prometheus, Forgejo, self-modifying agent, MCP
 
+![Workspace: pages, focus view, and agent composer](docs/images/workspace.jpg)
+
+![Settings: model, presets, and subagent routing](docs/images/settings.jpg)
+
 ## Stack
 
 | Layer | Tech |
