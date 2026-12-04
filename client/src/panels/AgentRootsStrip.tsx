@@ -15,7 +15,7 @@ export function AgentRootsStrip() {
   if (!ui.agentRootsStripOpen) return null;
   const helpers = tree === undefined ? [] : agentRoots(tree, app.rootId, ui.showArchived);
   if (agents.length < 2 && helpers.length === 0) return null;
-  const waiting = waitingOn(agents, rooms, app);
+  const waiting = waitingOn(agents, rooms);
   const onHelper = owning !== undefined && isAgentRoot(owning, app.rootId);
 
   return (
@@ -23,7 +23,8 @@ export function AgentRootsStrip() {
       {agents.map((agent) => {
         const conv = agent.conv ?? (agent.handle === "lead" ? app.rootId : undefined);
         const run = conversationRun(app, conv ?? -1);
-        const count = (waiting[agent.handle]?.decisions ?? 0) + (waiting[agent.handle]?.stopped ?? 0);
+        const decisions = waiting[agent.handle]?.decisions ?? 0;
+        const stopped = waiting[agent.handle]?.stopped ?? 0;
         const current = !onHelper && selected.handle === agent.handle;
         return (
           <button
@@ -37,7 +38,8 @@ export function AgentRootsStrip() {
           >
             <span className="team-dot" data-running={run.busy || undefined} style={{ color: agent.accent }} />
             <span>{agent.name}</span>
-            {count > 0 && <span className="team-badge">!{count}</span>}
+            {decisions > 0 && <span className="team-badge" data-badge="decision" title="Open decisions">!{decisions}</span>}
+            {stopped > 0 && <span className="team-badge muted" data-badge="stopped" title="Stopped chain (hop limit)">paused</span>}
             {!current && conv !== undefined && unseen(app, conv) && <span className="dot" />}
           </button>
         );

@@ -66,14 +66,15 @@ const Reporter = defineTask<ReporterInput, ReporterState, null>({
       const settled = await (await subagent.submit({ ...request, requestId: `subagent:${reporter.id}` }, taskContext)).wait(taskContext);
       // One commit decides the report and records the answer as delivered, so a restart does not decide again.
       await runtime.commit(async (tx) => {
+        const at = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
         const next = (report?: string) => ({ status: "running", checkpoint: { phase: "report", report } }) as const;
-        if (settled.status === "unanswered") return next(settled.reason === "aborted" ? undefined : `[subagent ${name} failed: ${settled.reason}]`);
+        if (settled.status === "unanswered") return next(settled.reason === "aborted" ? undefined : `[subagent ${name} failed (${at}): ${settled.reason}]`);
         if (settled.type !== "input") return next();
         const agent = (await tx.doc(Subagents, runtime.conversationId)).agents[name]!;
         if (agent.reported.includes(settled.answer)) return next();
         agent.reported.push(settled.answer);
         const answer = (await tx.entry(AssistantEntry, settled.answer))?.model?.[0] as AssistantMessage;
-        return next(`[subagent ${name} answered, no reply needed] ${textOf(answer)}`);
+        return next(`[subagent ${name} answered (${at}), no reply needed] ${textOf(answer)}`);
       }, taskContext);
     },
     report: async (reporter, runtime, taskContext) => {

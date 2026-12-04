@@ -4,7 +4,7 @@ import { projectCast } from "./view-registry.ts";
 
 export function CastStrip() {
   const app = useApp();
-  const configured = useConfig<{ cast?: string[] }>("ui")?.cast ?? [];
+  const configured = useConfig("ui")?.cast ?? [];
   const views = projectCast(configured);
   if (views.length === 0) return null;
   return (

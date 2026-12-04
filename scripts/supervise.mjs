@@ -9,7 +9,6 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const workspace = resolve(process.env.SWF_ROOT ?? root);
-const immutable = existsSync(join(root, ".swf-immutable"));
 const instance = (() => {
   try {
     return JSON.parse(readFileSync(join(workspace, ".swf", "instance.json"), "utf8"));
@@ -94,8 +93,7 @@ const parsedMaxRapid = Number(process.env.SWF_MAX_RAPID_CRASHES);
 const MAX_RAPID = Number.isFinite(parsedMaxRapid) && parsedMaxRapid > 0 ? Math.floor(parsedMaxRapid) : 5;
 let rapid = 0;
 while (!stopping) {
-  if (immutable) rmSync(join(workspace, ".swf", "build-error.log"), { force: true });
-  else build();
+  build();
   const started = Date.now();
   child = spawn("node", [join(root, "server", "index.ts")], { cwd: root, stdio: "inherit", env: process.env });
   const exited = new Promise((resolveExit) => child.once("exit", (code, signal) => resolveExit({ code, signal })));

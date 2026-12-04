@@ -1,5 +1,9 @@
 /** Wire protocol between the browser and the server. JSON text frames over one WebSocket at /ws. */
 
+import type { BranchTree } from "./branches.ts";
+import type { CompactionPolicy, ConfigPush, CronJob } from "./config-types.ts";
+import type { TeamState } from "./team.ts";
+
 /** Why the server refused an RPC, when the client acts on it. */
 export type RpcErrorCode = "extension-off" | "read-only";
 
@@ -239,6 +243,88 @@ export const SURFACE_KIND_HELP = {
 export type AgentSurfacePush = {
   readonly blocks: readonly SurfaceBlock[];
 };
+
+export type TaskRow = {
+  id: number;
+  kind: string;
+  label: string;
+  conversationId: number;
+  owner: number | null;
+  background: boolean;
+  abortRequested: boolean;
+  status: string;
+  phase: string | null;
+  until: number | null;
+  waitingOn: number[];
+  blocked: string | null;
+  /** Conversations this task owns: a subagent's or background agent's conversation. */
+  conversations: number[];
+};
+
+export type ContextInfo = {
+  model: { provider: string; modelId: string } | null;
+  tokens: number;
+  contextWindow: number | null;
+  percent: number | null;
+  compaction: CompactionPolicy;
+  compactions: number;
+  compacting: boolean;
+};
+
+export type HarnessExtensionInfo = {
+  name: string;
+  title: string;
+  description: string;
+  source: string;
+  locked: boolean;
+  enabled: boolean;
+  tools: string[];
+};
+
+export type HarnessListResult = {
+  extensions: HarnessExtensionInfo[];
+  errors: { file: string; message: string }[];
+  directory: string;
+};
+
+export type CronRun = {
+  at: number;
+  status: string;
+  manual?: boolean;
+  detail?: string;
+  runAs?: string;
+  conversationId?: number;
+  requestId?: string;
+};
+
+export type CronStatusJob = Partial<CronJob> & {
+  name: string;
+  lastFired?: number | null;
+  nextAt?: number | null;
+  lastRun?: CronRun | null;
+  skipStreak?: number;
+};
+
+export type CronStatus = {
+  schedulerTasks?: number;
+  problem?: string;
+  jobs?: CronStatusJob[];
+};
+
+export type TopicMap = {
+  pages: PagesIndexPush;
+  [BRANCHES_TOPIC]: BranchTree;
+  team: TeamState;
+  tasks: TaskRow[];
+  [AGENT_SURFACE_TOPIC]: AgentSurfacePush;
+  [FOCUS_TOPIC]: FocusPushSelection;
+  "config:settings": ConfigPush<"settings">;
+  "config:cron": ConfigPush<"cron">;
+  "config:themes": ConfigPush<"themes">;
+  "config:ui": ConfigPush<"ui">;
+};
+
+export type KnownTopic = keyof TopicMap;
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

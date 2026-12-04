@@ -2,7 +2,7 @@ import type { ConversationId } from "@earendil-works/pi-durable";
 import { context as bgContext, type Factory } from "../factory.ts";
 import { usageReport } from "../traces.ts";
 import { reloadOperation } from "./reload.ts";
-import { SkillsLibrary } from "../skills.ts";
+import { getSkillsLibrary } from "../skills.ts";
 import type { SnippetsService } from "../snippets.ts";
 import type { TasksService } from "../tasks.ts";
 import { num, oneOf, opt, str, unknown } from "@earendil-works/pi-schema";
@@ -36,7 +36,7 @@ export function factoryControlOperations(deps: ControlDeps): Operation[] {
   const domain = oneOf(DOMAINS, { description: "settings, cron, themes or ui: .swf/settings.json, cron.json, themes/<name>.json, ui.json" });
   const key = opt(CONFIG_KEY);
   const written = (args: { key?: string }, result: { value?: unknown }) => ({ ok: true, key: args.key, value: result.value });
-  const skills = () => new SkillsLibrary(deps.factory.effective.settings.skillsDir);
+  const skills = () => getSkillsLibrary(deps.factory.effective.settings.skillsDir);
   const conv = opt(num({ description: "Conversation id (a fork, aside or team member); defaults to the calling conversation, or root in the browser" }));
   return [
     operation({
@@ -148,7 +148,7 @@ export function factoryControlOperations(deps: ControlDeps): Operation[] {
     operation({
       name: "session_new",
       description:
-        "Start a new session: the model's context is reset and your run continues in the fresh context, starting from your handoff note. Write the note for yourself: what you are doing, what is done, what to do next. Page contents, settings and files are not affected. The UI's New session button calls this without a note and resets the active agent's conversation.",
+        "Start a new session: the model's context is reset and your run continues in the fresh context, starting from your handoff note. Write the note for yourself: what you are doing, what is done, what to do next. Page contents, settings and files are not affected. Agent calls always reset the calling conversation (conv is browser-only; Lead uses team_reset to reset a team member or to reset itself into idle without a handoff).",
       args: { handoff: opt(str({ description: "What the fresh context needs to know to carry on. You must give one." })), conv },
       run: async (args, task) => {
         // a reset queued from inside a run ends that run; only the handoff control continues it in the fresh context
@@ -157,6 +157,8 @@ export function factoryControlOperations(deps: ControlDeps): Operation[] {
           const target = targetId === deps.factory.root.id ? deps.factory.root : await deps.factory.harness.conversation(targetId, bgContext);
           if (!target) throw new Error(`no conversation ${targetId}`);
           await target.reset(args.handoff, bgContext);
+        } else if (args.conv !== undefined && args.conv !== task.api.conversationId) {
+          throw new Error("session_new resets only your own conversation; Lead uses team_reset to reset a team member");
         } else if (args.handoff === undefined) throw new Error("session_new needs handoff");
         else task.control({ handoff: args.handoff });
         return { ok: true };

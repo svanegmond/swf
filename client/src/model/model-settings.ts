@@ -11,7 +11,7 @@ import { useCatalog } from "./catalog.ts";
  * catalog says takes no reasoning setting reads as `none`, so no stale effort is shown, matched, or written back.
  */
 export function useModelSettings(): ModelSettings | undefined {
-  const models = useConfig<{ models: ModelSettings }>("settings")?.models;
+  const models = useConfig("settings")?.models;
   const { byRef } = useCatalog();
   return useMemo(() => {
     if (!models) return undefined;

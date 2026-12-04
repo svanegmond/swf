@@ -20,6 +20,12 @@ export function findBranchInTree(tree: BranchTree, conv: number) {
   return undefined;
 }
 
+/** Newest entry id the tree reports for `conv`, a root or a branch. */
+export function latestEntryIn(tree: BranchTree, conv: number): EntryId | undefined {
+  const root = tree.roots.find((each) => each.conversationId === conv);
+  return (root ?? findBranchInTree(tree, conv)?.branch)?.latestEntryId;
+}
+
 export function agentRoots(tree: BranchTree, leadId: number, showArchived: boolean): readonly RootNode[] {
   return tree.roots.filter((root) => isAgentRoot(root, leadId) && (showArchived || !root.archived));
 }
@@ -44,7 +50,13 @@ export function useChipPlacements(conversationId: number): ChipPlacements {
 
 export function unseen(app: AppState, conv: number): boolean {
   const seen = app.convSeen[conv] ?? 0;
-  const items = app.convs[conv]?.items ?? [];
+  const loaded = app.convs[conv];
+  // an unwatched conversation has no items here; the tree's newest entry id stands in for them
+  if (loaded === undefined) {
+    const tree = app.topics[BRANCHES_TOPIC];
+    return tree !== undefined && (latestEntryIn(tree, conv) ?? 0) > seen;
+  }
+  const items = loaded.items;
   if (conversationRun(app, conv).busy) {
     return items.some((item) => item.kind === "entry" && item.entry.id > seen && TURN_START_KINDS.has(item.entry.kind));
   }

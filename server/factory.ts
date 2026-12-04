@@ -124,6 +124,9 @@ export async function openFactory(
     get afterFailedRun() {
       return effective.settings.afterFailedRun;
     },
+    get followUpMode() {
+      return effective.settings.followUpMode ?? "all";
+    },
   };
 
   const telemetry = createHarnessTelemetry();
@@ -158,6 +161,7 @@ export async function openFactory(
     context,
   );
   const root = await harness.root(context);
+  rooms.bindAbortSubmission((id, ctx, conv) => harness.abortSubmission(id, ctx, conv));
   const watcher = new SettingsWatcher(effective, root, harness, registry, rooms, context);
 
   const factory: Factory = {

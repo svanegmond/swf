@@ -3,9 +3,9 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { arr, bool, int, map, num, obj, oneOf, opt, str, unknown, type Schema } from "@earendil-works/pi-schema";
 import MailComposer from "nodemailer/lib/mail-composer/index.js";
-import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
+
 import type { Context } from "@earendil-works/chord";
-import type { Conversation, Harness, Report } from "@earendil-works/pi-durable";
+import type { Conversation, Harness } from "@earendil-works/pi-durable";
 import type { ConfigStore } from "./config.ts";
 import type { HostFiles } from "./host-files.ts";
 import type { InputCapture } from "./input-captures.ts";
@@ -29,8 +29,6 @@ export const sdk = {
   hook: harnessHook,
   GenerationTask: durable.GenerationTask,
   runEndTask: durable.runEndTask,
-  ToolResultEntry: durable.ToolResultEntry,
-  createToolSearchExtension,
   schema: {
     obj, str, num, int, bool, opt, oneOf, arr, map, unknown,
     /** A catalog model ref. The Model page edits it; All settings does not. */
@@ -76,8 +74,7 @@ export type HostApi = {
    * browser call. `maxAgentBytes` caps agent tool output only (default 32 KiB); browser calls stay full-fidelity.
    */
   operation(row: Operation): void;
-  /** Called with every pi-durable report. */
-  onReport(listener: (report: Report) => void): void;
+
   /** Run when the factory closes. Remote MCP sessions use this to drop the GET stream. */
   onClose(listener: () => void | Promise<void>): void;
   env: NodeJS.ProcessEnv;

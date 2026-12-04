@@ -1,41 +1,27 @@
-# Side container
+# Browser container
 
-Optional Docker workspace for **development** mount checks and in-container browser opens. Chromium lives in this image, not in the factory package. Memory is capped at 1.5 GiB.
+The optional `browser-use` integration runs Chromium in a separate container. The browser container cannot write to the host workspace, and Chromium does not run inside the factory process.
 
-The factory product image is the repo-root `Dockerfile`, not this file.
+## Enable browser use
 
-## How it starts
-
-When **Browser** is on, the factory starts the container itself on the first tool call (`docker compose up -d --build`). You do not run Compose as `swf` (or at all) for normal use.
-
-For a local laptop checkout without a running factory, you can still bring it up by hand from the repo root:
+From the factory repository, copy the integration into a workspace:
 
 ```bash
-SWF_ROOT="$PWD" docker compose -f container/compose.yaml up -d
+npm run integrations -- browser-use --to /path/to/factory
 ```
 
-Use an absolute `SWF_ROOT`.
-
-## Tools
+Install Docker Compose v2. The integration uses `container/compose.yaml` by default. Set `SWF_ROOT` to the workspace path, then start the container:
 
 ```bash
-npm run integrations -- browser-use
+SWF_ROOT="$PWD" docker compose -f container/compose.yaml up -d --build
 ```
 
-Restart and switch **Browser** on. Pages on the host are reachable as `host.docker.internal`.
+The factory starts the service on the first `browser_open` call when it is not running. The container mounts the workspace at `/workspace` and keeps its root filesystem read-only. Chromium can reach host services at `host.docker.internal`.
 
-## Stop
+Set `SWF_CONTAINER_COMPOSE` to use another Compose file. Set `SWF_CONTAINER_PROJECT` to choose a Compose project name.
 
-As yourself (docker group), from a machine that can talk to the daemon:
+## Stop the container
 
 ```bash
-docker compose -f /opt/swf/container/compose.yaml -p swf-dev down
+SWF_ROOT="$PWD" docker compose -f container/compose.yaml down
 ```
-
-Or locally: `docker compose -f container/compose.yaml down`. Leave it down between sessions on small hosts.
-
-## Notes
-
-The container root is read-only. Only `/workspace`, `/tmp`, and `/dev/shm` are writable.
-
-Production loads these tools only when the instance allowlist names `browser-use`.

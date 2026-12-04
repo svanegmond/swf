@@ -1,13 +1,13 @@
+import type { ToolSlot } from "@earendil-works/pi-durable";
 import type { ReactNode } from "react";
 import type { ChipGroup } from "../../../shared/branches.ts";
 import type { EntryRecord } from "../store.ts";
 import type { Agent } from "../team.ts";
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
 export type EntryRenderCtx = {
   entry: EntryRecord;
   results: Map<string, EntryRecord>;
-  live: Map<string, any>;
+  live: Map<string, ToolSlot>;
   nested: boolean;
   editable: boolean;
   showWho: boolean;

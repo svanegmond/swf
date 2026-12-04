@@ -1,4 +1,0 @@
-*
-!*.mjs
-*.test.mjs
-!console/**

@@ -72,7 +72,7 @@ export function usePulseModel(): PulseModel {
   useEffect(() => {
     if (!app.connected) return;
     let cancelled = false;
-    store.rpc("factory_status").then((status: { swfGood: SwfGoodLag | null }) => {
+    store.rpc<{ swfGood: SwfGoodLag | null }>("factory_status").then((status) => {
       if (!cancelled) setSwfGood(status.swfGood);
     }).catch(() => {});
     return () => {

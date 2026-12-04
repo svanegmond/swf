@@ -8,7 +8,7 @@ import { activeMode, enabledModes, SIDEBAR_MODES, type SidebarConfig } from "./s
 export type SidebarView = { id: string; label: string; scope: TreeScope | undefined };
 
 export function useSidebar(): { views: readonly SidebarView[]; view: SidebarView } {
-  const config = useConfig<{ sidebar?: SidebarConfig }>("ui")?.sidebar;
+  const config = useConfig("ui")?.sidebar;
   const ui = useUi();
   const hasRooms = Object.keys(useTeamState().rooms).length > 0;
   const views: SidebarView[] = enabledModes(config).map((id) => ({ id, ...SIDEBAR_MODES[id] }));

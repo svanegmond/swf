@@ -7,7 +7,7 @@ import type { BranchService } from "../branches.ts";
 import type { EffectiveSettings } from "../effective-settings.ts";
 import type { PromptLayer, UnionSnippet } from "../../shared/protocol.ts";
 import { CODE_ROOT } from "../paths.ts";
-import { SkillsLibrary } from "../skills.ts";
+import { getSkillsLibrary } from "../skills.ts";
 import { type Snippet, SnippetsService } from "../snippets.ts";
 import { fill, shippedPrompt } from "../prompt-text.ts";
 import { agentPromptFile, conversationOwner, type TeamAgent } from "../team.ts";
@@ -74,8 +74,7 @@ function realish(path: string): string {
 
 /**
  * Scope: `write` and `edit` may touch the workspace, the conversation's `cwd` (relative paths resolve there, as in the
- * tool env), and the temp directory. `read` may also reach the install (`CODE_ROOT`) so mounted agents can open the
- * orientation map and operation cookbook. `bash` cannot be fenced in process; this guard keeps the honest mistakes
+ * tool env), the temp directory, and the install (`CODE_ROOT`). `read` may also reach the install. `bash` cannot be fenced in process; this guard keeps the honest mistakes
  * (and prompt-injected reads of ~/.ssh) out, it is not a sandbox.
  */
 export function pathBlock(
@@ -90,12 +89,10 @@ export function pathBlock(
   if (typeof raw !== "string") return undefined;
   const target = realish(isAbsolute(raw) ? raw : resolve(cwd, raw));
   const roots = [realish(workspace), realish(cwd), realish(tmpdir())];
+  const code = realish(codeRoot);
   if (roots.some((root) => target === root || target.startsWith(root + sep))) return undefined;
-  if (name === "read") {
-    const code = realish(codeRoot);
-    if (target === code || target.startsWith(code + sep)) return undefined;
-  }
-  return `${raw} is outside this factory's directory (${workspace}${cwd === workspace ? "" : ` or ${cwd}`}). File tools are scoped to the workspace, the working directory, and the temp directory; read may also reach the install.`;
+  if (target === code || target.startsWith(code + sep)) return undefined;
+  return `${raw} is outside this factory's directory (${workspace}${cwd === workspace ? "" : ` or ${cwd}`}). File tools are scoped to the workspace, the working directory, the temp directory, and the install.`;
 }
 
 const installText = (name: string): string => shippedPrompt(name).trim();
@@ -115,32 +112,23 @@ function modePrompt(name: "mint" | "mount"): string {
 
 /**
  * The swf-owned layer of the system prompt: `server/prompt/base.md` plus the fragment for the workspace's mode. A
- * workspace that is the install itself (a mint, or the checkout) owns its source; any other workspace is a mount. An
- * immutable install (`.swf-immutable` in `codeRoot`) omits the git self-modification protocol for both mint and mount.
+ * workspace that is the install itself (a mint, or the checkout) owns its source; any other workspace is a mount.
  * A pure function of the install and workspace, so it is byte-identical on every request.
  */
 export function workspaceBase(workspace: string, codeRoot: string = CODE_ROOT): string {
   const mint = realpathSync(workspace) === realpathSync(codeRoot);
-  const immutable = existsSync(join(codeRoot, ".swf-immutable"));
-  const map = join(codeRoot, "docs", "repo-orient", "codebase-map.md");
-  const protocol = immutable ? "" : selfModProtocol();
+  const protocol = selfModProtocol();
   const selfMod = !protocol
     ? ""
     : mint
       ? protocol
       : [
-          `The self-modification protocol below acts on the install: run its git, \`npm\`, \`factory_reload\` and \`npm run doctor\` steps with \`${codeRoot}\` as the working directory.`,
+          `The source-editing instructions below apply to \`${codeRoot}\`; run shell commands from that directory.`,
           "",
           protocol,
         ].join("\n");
   const text = modePrompt(mint ? "mint" : "mount")
     .replaceAll("{{codeRoot}}", codeRoot)
-    .replaceAll(
-      "{{map}}",
-      existsSync(map)
-        ? `Before you plan a platform change, read the orientation map \`${map}\`: it names the lowest tier that works and the recipe to follow.`
-        : "This install ships no orientation map.",
-    )
     .replaceAll("{{selfMod}}", selfMod);
   return `${installText("base")}\n\n${text}`.replace(/\n{3,}/g, "\n\n").trimEnd() + "\n";
 }
@@ -175,7 +163,7 @@ export function factoryPromptLayers(base: string, effective: EffectiveSettings, 
   const merged = unionSnippets(parts, snippets.list());
   const facts = projectFacts(workspace, cwd);
   const { skillsDir, pinnedSkills } = effective.settings;
-  const pinned = new SkillsLibrary(skillsDir).pinned(pinnedSkills);
+  const pinned = getSkillsLibrary(skillsDir).pinned(pinnedSkills);
   const systemRendered = fill(parts.base, vars);
   return [
     { name: "base", kind: "base", sourcePath: null, overridden: false, editable: false, renderedText: base, rawTemplate: base, templateChars: base.length, renderedChars: base.length },

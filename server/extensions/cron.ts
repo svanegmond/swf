@@ -3,21 +3,24 @@ import { spawn } from "node:child_process";
 import {
   type Conversation,
   type ConversationId,
+  type Cursor,
   defineDoc,
   defineExtension,
   defineTask,
   type Harness,
   ROOT_CONVERSATION_ID,
+  type Tx,
 } from "@earendil-works/pi-durable";
-import { num, opt, str } from "@earendil-works/pi-schema";
+import { num, opt, str, unknown } from "@earendil-works/pi-schema";
 import type { ConfigStore, CronJob } from "../config.ts";
-import { operation, type Operation } from "../operations.ts";
+import { agentTask, operation, type Operation } from "../operations.ts";
 import type { EffectiveSettings } from "../effective-settings.ts";
 import { dueSlot, nextDue } from "../schedule.ts";
 import { TeamAgents } from "../team.ts";
 
 const CRON_CHILD_INSTRUCTIONS =
   "You are running a scheduled factory job. Do the task with the tools you have and return a concise final answer. " +
+  "Call cron_report with what a person needs to know; do not call it when nothing does. " +
   "You cannot delegate further and you cannot change the factory's configuration.";
 
 const CRON_TASK = "swf.cron";
@@ -27,7 +30,7 @@ export type CronRun = {
   job: string;
   slot: number;
   at: number;
-  status: "sent" | "skipped" | "error";
+  status: "sent" | "answered" | "reported" | "failed" | "skipped" | "error";
   detail?: string;
   manual?: boolean;
   runAs?: string;
@@ -45,18 +48,16 @@ export const CronHistory = defineDoc<{ runs: CronRun[]; streaks: Record<string, 
   initial: () => ({ runs: [], streaks: {} }),
   checkpointWhen: () => true,
 });
-const HISTORY_CAP = 200;
 
-export const CRON_RESULT_KIND = "swf.cron-result";
+export const CRON_REPORT_KIND = "swf.cron-report";
 /** A job's prompt as it lands in its Run as agent's own conversation. */
 export const CRON_RUN_KIND = "swf.cron-run";
 
-export type CronResultData = {
+export type CronReportData = {
   job: string;
-  slot: number;
   conversationId: number;
   requestId: string;
-  manual?: true;
+  message: string;
 };
 
 export type AdmitInput = {
@@ -81,8 +82,6 @@ export function renderJobPrompt(name: string, job: CronJob, slot: number, now: n
     SINCE: since === undefined ? "" : new Date(since).toISOString(),
     JOB: name,
     PRECONDITION: preconditionStdout,
-    GATE: preconditionStdout,
-    REQUIRE: preconditionStdout,
   };
   return job.prompt.replace(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g, (match, key: string) => values[key] ?? match);
 }
@@ -134,11 +133,39 @@ export function admitInput(source: Omit<AdmitInput, "requestId">): AdmitInput {
   };
 }
 
-function noteRun(history: { runs: CronRun[]; streaks: Record<string, number> }, run: CronRun): void {
+export const MAX_CRON_HISTORY = 200;
+
+export function noteRun(history: { runs: CronRun[]; streaks: Record<string, number> }, run: CronRun): void {
   const streak = run.status === "skipped" ? (history.streaks[run.job] ?? 0) + 1 : 0;
   history.runs.push(run);
-  if (history.runs.length > HISTORY_CAP) history.runs.splice(0, history.runs.length - HISTORY_CAP);
   history.streaks[run.job] = streak;
+  if (history.runs.length > MAX_CRON_HISTORY) {
+    history.runs = history.runs.slice(-MAX_CRON_HISTORY);
+  }
+}
+
+export function updateRunByRequestId(history: { runs: CronRun[] }, requestId: string, patch: Partial<CronRun> & Pick<CronRun, "status">): void {
+  const index = history.runs.findIndex((run) => run.requestId === requestId);
+  if (index === -1) return;
+  history.runs[index] = { ...history.runs[index]!, ...patch };
+}
+
+/** The message `cron_report` appended on the child. Absent when the run said nothing. */
+async function childReport(tx: Tx, conversationId: ConversationId): Promise<string | undefined> {
+  let cursor: Cursor | undefined;
+  let scannedCount = 0;
+  const maxEntriesToScan = 200;
+  for (;;) {
+    const scanned = await tx.scanEntries({ conversationId, order: "descending" }, 50, cursor);
+    for (const entry of scanned.items) {
+      scannedCount++;
+      if (entry.kind !== CRON_REPORT_KIND) continue;
+      const message = (entry.data as { message?: string } | undefined)?.message;
+      if (typeof message === "string" && message.length > 0) return message;
+    }
+    if (scanned.next === undefined || scannedCount >= maxEntriesToScan) return undefined;
+    cursor = scanned.next;
+  }
 }
 
 function jobs(store: ConfigStore): Record<string, CronJob> | undefined {
@@ -203,10 +230,11 @@ export function createCronExtension(store: ConfigStore, effective: EffectiveSett
             return { status: "terminal", outcome: { status: "completed", result: null } };
           }
           const existing = (await tx.scanConversations({ ownerTaskId: runtime.taskId }, 1)).items[0];
-          if (existing !== undefined) return prompt(existing.id);
-          const created = await tx.createConversation({ ownership: { kind: "task", taskId: runtime.taskId } });
-          await effective.configureChild(tx, created.id, runtime.registry, CRON_CHILD_INSTRUCTIONS);
-          return prompt(created.id);
+          const childId = (existing?.id ?? (await tx.createConversation({ ownership: { kind: "task", taskId: runtime.taskId } })).id) as ConversationId;
+          if (existing === undefined) {
+            await effective.configureChild(tx, childId, runtime.registry, CRON_CHILD_INSTRUCTIONS, undefined, ["cron_report"]);
+          }
+          return prompt(childId);
         }, context);
       },
       prompt: async (task, runtime, context) => {
@@ -214,33 +242,87 @@ export function createCronExtension(store: ConfigStore, effective: EffectiveSett
         const checkpoint = task.state.checkpoint;
         const since = input.since === null ? undefined : input.since;
         const text = renderJobPrompt(input.job, input.spec, input.slot, input.now, since, checkpoint.preconditionStdout);
-        const handle = (await runtime.conversation(checkpoint.conversationId as ConversationId, context))!;
+        const childId = checkpoint.conversationId as ConversationId;
+        const handle = (await runtime.conversation(childId, context))!;
         const { job, slot, requestId, manual } = input;
         const runAs = input.spec.runAs;
-        await runtime.commit(async (tx) => {
-          if (runAs === undefined) {
-            await handle.submit(tx, { type: "input", content: text, requestId });
-            const data: CronResultData = { job, slot, conversationId: checkpoint.conversationId, requestId, ...(manual ? { manual: true } : {}) };
-            await tx.appendEntry(runtime.conversationId, { kind: CRON_RESULT_KIND, data });
-          } else {
+        if (runAs !== undefined) {
+          await runtime.commit(async (tx) => {
             await handle.submit(tx, { type: "input", content: text, whenBusy: "followUp", requestId, entry: { kind: CRON_RUN_KIND, data: { job, requestId } } });
-          }
+            const history = await tx.doc(CronHistory, runtime.conversationId);
+            noteRun(history, {
+              job,
+              slot,
+              at: input.now,
+              status: "sent",
+              conversationId: childId,
+              requestId,
+              ...(manual ? { manual: true } : {}),
+              runAs,
+            });
+            return { status: "terminal", outcome: { status: "completed", result: null } };
+          }, context);
+          return;
+        }
+        // A known request id returns the submission already admitted, so a restart waits on the same run.
+        const submission = await handle.submit({ type: "input", content: text, requestId }, context);
+        await runtime.commit(async (tx) => {
           const history = await tx.doc(CronHistory, runtime.conversationId);
-          noteRun(history, {
-            job,
-            slot,
-            at: input.now,
-            status: "sent",
-            conversationId: checkpoint.conversationId,
-            requestId,
-            ...(manual ? { manual: true } : {}),
-            ...(runAs ? { runAs } : {}),
-          });
+          if (!history.runs.some((run) => run.requestId === requestId)) {
+            noteRun(history, {
+              job,
+              slot,
+              at: input.now,
+              status: "sent",
+              conversationId: childId,
+              requestId,
+              ...(manual ? { manual: true } : {}),
+            });
+          }
+          return undefined;
+        }, context);
+        const settled = await submission.wait(context);
+        const root = (await runtime.conversation(ROOT_CONVERSATION_ID, context))!;
+        let report: string | undefined;
+        await runtime.commit(async (tx) => {
+          report = await childReport(tx, childId);
+          return undefined;
+        }, context);
+        const failed = settled.status === "unanswered";
+        const reason = failed ? (settled.reason ?? "unanswered") : undefined;
+        const notice = failed ? (reason === "aborted" ? undefined : `Job ${job} ended unanswered: ${reason}.`) : report;
+        if (notice !== undefined) {
+          const at = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+          const data: CronReportData = { job, conversationId: childId, requestId, message: notice };
+          await root.submit(
+            {
+              type: "input",
+              content: `[cron ${job} ${failed ? "failed" : "reported"} (${at}), no reply needed] ${notice}`,
+              whenBusy: "followUp",
+              requestId: `cron-report:${requestId}`,
+              entry: { kind: CRON_REPORT_KIND, data },
+            },
+            context,
+          );
+        }
+        await runtime.commit(async (tx) => {
+          const history = await tx.doc(CronHistory, runtime.conversationId);
+          const status = failed ? "failed" : report !== undefined ? "reported" : "answered";
+          updateRunByRequestId(history, requestId, { status, ...(reason === undefined ? {} : { detail: reason }) });
           return { status: "terminal", outcome: { status: "completed", result: null } };
         }, context);
       },
     },
-    abort: (_task, runtime, context) => runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
+    // Stopping this task cancels the phase, so an in-flight row is closed here. Lead is not told.
+    abort: async (task, runtime, context) => {
+      await runtime.commit(async (tx) => {
+        const history = await tx.doc(CronHistory, runtime.conversationId);
+        const requestId = task.input.requestId;
+        const row = history.runs.find((run) => run.requestId === requestId);
+        if (row?.status === "sent") updateRunByRequestId(history, requestId, { status: "failed", detail: "aborted" });
+        return { status: "terminal", outcome: { status: "aborted" } };
+      }, context);
+    },
   });
 
   const Scheduler = defineTask<Record<string, never>, State, null>({
@@ -322,10 +404,48 @@ export function createCronExtension(store: ConfigStore, effective: EffectiveSett
 export const CRON_STATUS_TOOL = "cron_status";
 
 export function cronOperations(cron: CronService): Operation[] {
+  const jobKey = str({ description: "Job name, or jobs.<name>.<field> for one field" });
+  const written = (key: string, result: { value?: unknown }) => ({ ok: true, key, value: result.value });
   return [
+    // Not replay-safe: a second call is an error, and a replay after the entry exists would throw.
+    operation({
+      name: "cron_report",
+      description:
+        "Tell the operator what they need to know about this scheduled run. Only callable inside an isolated cron child run (jobs without runAs). Call with what a person needs to know; if nothing needs a person, do not call it; a second call in the same run is an error.",
+      args: { message: str({ minLength: 1, description: "What a person needs to know about this run" }) },
+      run: async (args, caller) => {
+        const { api, context } = agentTask(caller, "cron_report");
+        await api.commit(async (tx) => {
+          const conv = await tx.conversation(api.conversationId);
+          const ownerId = conv?.owner?.taskId;
+          const owner = ownerId === undefined ? undefined : await tx.task(ownerId);
+          if (owner?.kind !== CRON_ADMIT_TASK) throw new Error("cron_report runs only in a scheduled run");
+          if ((await childReport(tx, api.conversationId)) !== undefined) throw new Error("cron_report was already called for this run");
+          await tx.appendEntry(api.conversationId, { kind: CRON_REPORT_KIND, data: { message: args.message } });
+        }, context);
+        return args.message;
+      },
+    }),
+    operation({
+      name: "cron_set",
+      description:
+        "Create or replace a cron job, or set one field. Key is the job name or jobs.<name>.<field>. Value is the job object ({ prompt, every|at|cron, precondition?, runAs?, vars?, enabled? }) or the field value. Call config_describe domain cron for all fields and {{PRECONDITION}}/{{NOW}}/{{SINCE}} placeholders; a new job gets an anchor so every: intervals start from create time.",
+      args: {
+        key: jobKey,
+        value: opt(unknown({ description: "JSON value: a job object, or a single field value when key names a field" })),
+      },
+      run: (args) => written(args.key, cron.apply("set", args.key, args.value)),
+    }),
+    operation({
+      name: "cron_delete",
+      description: "Delete a cron job, or one field. Key is the job name or jobs.<name>.<field>.",
+      args: { key: jobKey },
+      run: (args) => written(args.key, cron.apply("delete", args.key)),
+    }),
     operation({
       name: "cron_run",
-      description: "Submit a cron job's prompt into the root conversation now, queued after any live turn. Ignores the job's precondition.",
+      description:
+        "Run a cron job now (in its runAs agent's conversation, or an isolated child conversation when runAs is unset), ignoring its precondition. Manage jobs with cron_set and cron_delete.",
       args: { key: str({ description: "Job name" }) },
       run: async (args) => ({ ok: true, key: args.key, value: await cron.runNow(args.key) }),
     }),
@@ -380,10 +500,11 @@ export class CronService {
   }
 
   /** Newest first. */
-  async history(job?: string, limit = 100): Promise<CronRun[]> {
+  async history(job?: string, limit?: number): Promise<CronRun[]> {
     const doc = await this.#harness.snapshot(CronHistory, this.#root.id, this.#context);
     const runs = (doc?.runs ?? []).filter((run) => job === undefined || run.job === job);
-    return runs.slice(-limit).reverse();
+    const page = limit === undefined ? runs : runs.slice(-limit);
+    return page.reverse();
   }
 
   async status() {
@@ -430,5 +551,10 @@ export class CronService {
       });
     }, this.#context);
     return { job: name, requestId: input.requestId };
+  }
+
+  /** Create, replace, or delete through ConfigStore.apply — the same path as config_set / config_delete domain cron. */
+  apply(op: "set" | "delete", key: string, value?: unknown): { ok: true; value?: unknown; file?: string } {
+    return this.#store.apply("cron", op, key, value);
   }
 }

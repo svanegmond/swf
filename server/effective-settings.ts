@@ -66,17 +66,24 @@ export class EffectiveSettings {
    * of those extensions except factory, cron, subagent and team. Tools are stored as a list of names, so a tool added
    * to the factory later does not reach a child that already exists.
    */
-  child(registry: RegistrySnapshot, instructions: string, preset?: string): AgentChange {
+  child(registry: RegistrySnapshot, instructions: string, preset?: string, keep: readonly string[] = []): AgentChange {
     const slug = preset ?? this.#settings.models.subagent;
     const config = slug === undefined ? this.#settings.models.active : this.#preset(slug);
     const extensions = registry.installed().filter((extension) => this.extensionOn(extension.name));
-    const remove = NO_TOOLS_FOR_CHILDREN.flatMap((name) => registry.extension(name)?.tools ?? []);
+    const keepSet = new Set(keep);
+    const remove = NO_TOOLS_FOR_CHILDREN.flatMap((name) => registry.extension(name)?.tools ?? []).filter((tool) => !keepSet.has(tool.name));
     return { ...this.#config(config, extensions), tools: { remove }, instructions };
   }
 
-  /** Give a new task-owned conversation its child agent. Every child creator (subagent, background, cron) calls this. */
-  configureChild(tx: Tx, conversationId: ConversationId, registry: RegistrySnapshot, instructions: string, preset?: string): Promise<void> {
-    return configure(tx, conversationId, this.child(registry, instructions, preset));
+  configureChild(
+    tx: Tx,
+    conversationId: ConversationId,
+    registry: RegistrySnapshot,
+    instructions: string,
+    preset?: string,
+    keep: readonly string[] = [],
+  ): Promise<void> {
+    return configure(tx, conversationId, this.child(registry, instructions, preset, keep));
   }
 
   /** Which snippets are switched off, and the working directory project facts are read from. */

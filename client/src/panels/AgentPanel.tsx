@@ -1,3 +1,4 @@
+import type { InboxState } from "@earendil-works/pi-durable";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { buildChatSubmit, createChatAttachmentId, planChatImage } from "../attachments.ts";
 import { isEmptySubmitWire } from "../../../shared/protocol.ts";
@@ -6,9 +7,10 @@ import { Bar } from "../bars.tsx";
 import { uploadWorkspaceFile, workspaceParentPath } from "../files.ts";
 import { workspaceFileUrl } from "../markdown-parse.ts";
 import { useRun } from "../run-state.ts";
-import { mentionAt, openRoom, postsOf, roomParticipantsFromMentions, roomTitleFor, useTeamState, waitingDecisions } from "../rooms.ts";
-import { store, useApp, useConv } from "../store.ts";
+import { mentionAt, openRoom, roomParticipantsFromMentions, roomTitleFor, useTeamState, waitingDecisions } from "../rooms.ts";
+import { type EntryRecord, store, useApp, useConv } from "../store.ts";
 import { Transcript } from "../transcript/Transcript.tsx";
+import { userPromptText } from "../transcript/render-shared.tsx";
 import { Icon, Kbd } from "../ui.tsx";
 import { uiState, useUi } from "../uistate.ts";
 import { AgentRootModelChip } from "../model/AgentRootModelChip.tsx";
@@ -26,9 +28,41 @@ import { failureSummary } from "./failure-summary.ts";
 type ReadyImage = { path: string; name: string };
 
 const URL_PATTERN = /(https?:\/\/[^\s<>"']*[^\s<>"'.,;:!?)\]])/;
+const MAX_URL_PATH = 32;
 
-function LinkedText({ text }: { text: string }) {
-  return <>{text.split(URL_PATTERN).map((part, index) => (index % 2 === 1 ? <a key={index} href={part} target="_blank" rel="noreferrer">here</a> : part))}</>;
+export function urlLabel(raw: string): string {
+  try {
+    const parsed = new URL(raw);
+    const path = parsed.pathname.replace(/\/+$/, "");
+    if (path === "") return parsed.host;
+    const shortPath = path.length > MAX_URL_PATH ? `${path.slice(0, MAX_URL_PATH - 1)}…` : path;
+    return `${parsed.host}${shortPath}`;
+  } catch {
+    return raw;
+  }
+}
+
+export function LinkedText({ text }: { text: string }) {
+  return (
+    <>
+      {text.split(URL_PATTERN).map((part, index) =>
+        index % 2 === 1 ? (
+          <a key={index} href={part} target="_blank" rel="noreferrer">
+            {urlLabel(part)}
+          </a>
+        ) : (
+          part
+        ),
+      )}
+    </>
+  );
+}
+
+export function promptHistoryFromEntries(entries: readonly EntryRecord[]): string[] {
+  return entries
+    .filter((entry) => entry.kind === "pi.user")
+    .map((entry) => userPromptText(entry.model?.[0]?.content))
+    .filter((prompt) => prompt !== "");
 }
 
 /** A member's model is its preset, chosen in Settings; the composer chip edits Lead's active config. */
@@ -81,7 +115,7 @@ export function AgentPanel({ inputRef }: { inputRef: React.RefObject<HTMLTextAre
   const owning = useOwningRoot(activeId);
   const ownerHandle = owning?.handle ?? selected.handle;
   const openDecisions = Object.entries(rooms).flatMap(([roomId, room]) =>
-    waitingDecisions(room, postsOf(app.convs[room.conv]))
+    waitingDecisions(room)
       .filter((post) => post.author === ownerHandle)
       .map((post) => ({ roomId, room, post })),
   );
@@ -123,7 +157,7 @@ export function AgentPanel({ inputRef }: { inputRef: React.RefObject<HTMLTextAre
   useEffect(() => {
     // prompt history for the up/down arrows comes from what you sent in this transcript
     const entries = app.convs[activeId]?.value?.entries ?? [];
-    history.current.list = entries.filter((e) => e.kind === "pi.user").map((e) => String(e.model?.[0]?.content ?? ""));
+    history.current.list = promptHistoryFromEntries(entries);
     history.current.index = history.current.list.length;
   }, [app.convs[activeId]?.value?.entries.length, activeId]);
 
@@ -269,11 +303,19 @@ export function AgentPanel({ inputRef }: { inputRef: React.RefObject<HTMLTextAre
           {error.message}
         </div>
       ))}
-      {(docs["pi.inbox"]?.items?.length ?? 0) > 0 && (
+      {(() => {
+        const inbox = docs["pi.inbox"] as InboxState | undefined;
+        if (!inbox || inbox.items.length === 0) return null;
+        return (
         <div className="inbox" data-field="inbox">
-          <div className="bar-label">Queued ({docs["pi.inbox"].items.length})</div>
-          {docs["pi.inbox"].items.map((item: any) => {
-            const content = typeof item.content === "string" ? item.content : JSON.stringify(item.content ?? item.entry);
+          <div className="bar-label">Queued ({inbox.items.length})</div>
+          {inbox.items.map((item) => {
+            const content =
+              item.mode === "write"
+                ? JSON.stringify(item.entry)
+                : typeof item.content === "string"
+                  ? item.content
+                  : JSON.stringify(item.content);
             return (
               <div className="row inbox-item" key={item.id} data-inbox-item={item.id}>
                 <span className="chip">{item.mode === "steer" ? "steer" : item.mode === "write" ? "note" : "next"}</span>
@@ -302,7 +344,8 @@ export function AgentPanel({ inputRef }: { inputRef: React.RefObject<HTMLTextAre
             );
           })}
         </div>
-      )}
+        );
+      })()}
       {openDecisions.length > 0 && (
         <div className="decision-dock" data-decision-dock>
           {openDecisions.map(({ roomId, room, post }) => (

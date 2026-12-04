@@ -7,10 +7,19 @@ import { Icon } from "../ui.tsx";
 import { splitInvokedSkill } from "../skills.ts";
 import { BranchChips } from "./BranchChips.tsx";
 import { VisionThumb } from "./VisionThumb.tsx";
-/* eslint-disable @typescript-eslint/no-explicit-any */
-export type Block = { type: string; [key: string]: any };
+export type Block = {
+  type: string;
+  id?: string;
+  name?: string;
+  arguments?: unknown;
+  text?: string;
+  thinking?: string;
+  data?: string;
+  mimeType?: string;
+  [key: string]: unknown;
+};
 
-export const TURN_START_KINDS: ReadonlySet<string> = new Set(["pi.user", "pi.reset", "swf.cron-run", "swf.cron-result", BRANCH_SEND_KIND, "swf.alert", "swf.agent-report"]);
+export const TURN_START_KINDS: ReadonlySet<string> = new Set(["pi.user", "pi.reset", "swf.cron-run", "swf.cron-report", BRANCH_SEND_KIND, "swf.alert", "swf.agent-report"]);
 
 const TOOL_PRIMARY = ["command", "cmd", "path", "file_path", "file", "pattern", "query", "url", "content", "oldText", "newText"];
 

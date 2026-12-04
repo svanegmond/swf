@@ -5,7 +5,7 @@
  *
  * Exact names are what project commands need and what does not carry a credential:
  * process lookup and locale, Node paths and options, git identity (not askpass or
- * credential helpers), the beads store, and the hub postgres env-file path.
+ * credential helpers), and the hub postgres env-file path.
  */
 export const PROJECT_SHELL_ENV_EXACT: readonly string[] = [
   "PATH",
@@ -36,7 +36,6 @@ export const PROJECT_SHELL_ENV_EXACT: readonly string[] = [
   "XDG_STATE_HOME",
   "XDG_RUNTIME_DIR",
   "HUB_PG_ENV_FILE",
-  "BEADS_DIR",
   "GIT_AUTHOR_NAME",
   "GIT_AUTHOR_EMAIL",
   "GIT_COMMITTER_NAME",

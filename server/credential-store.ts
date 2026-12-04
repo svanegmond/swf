@@ -5,12 +5,11 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { AuthOperationOptions, Credential, CredentialInfo, CredentialStore } from "@earendil-works/pi-ai";
 import lockfile from "proper-lockfile";
-import { CURSOR_PROVIDER_ID } from "./cursor-provider.ts";
 import { ANTHROPIC_PROVIDER_ID, CODEX_PROVIDER_ID } from "./models.ts";
 
 export const CREDENTIALS_FILE_ENV = "SWF_CREDENTIALS_FILE";
 /** Providers SWF reads and writes in the shared auth file. Every other entry in Pi's auth.json is invisible to SWF. */
-export const SHARED_AUTH_PROVIDERS: readonly string[] = [CODEX_PROVIDER_ID, ANTHROPIC_PROVIDER_ID, CURSOR_PROVIDER_ID];
+export const SHARED_AUTH_PROVIDERS: readonly string[] = [CODEX_PROVIDER_ID, ANTHROPIC_PROVIDER_ID];
 
 const LOCK_STALE_MS = 30_000;
 

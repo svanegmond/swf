@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { isSelectedView } from "../focus/model.ts";
 import type { RoomRecord } from "../../../shared/team.ts";
-import { listRooms, openRoom, postsOf, ROOM_VIEW_ID, stoppedChains, useTeamState, waitingDecisions, type RoomFilter } from "../rooms.ts";
+import { listRooms, openRoom, ROOM_VIEW_ID, stoppedChains, useTeamState, waitingDecisions, type RoomFilter } from "../rooms.ts";
 import { useApp } from "../store.ts";
 import { useTeam } from "../team.ts";
 import { AgentTag } from "../TeamPicker.tsx";
+import { ago } from "../ui.tsx";
 import { useUi } from "../uistate.ts";
 
 const FILTERS: { id: RoomFilter; label: string }[] = [
@@ -21,12 +22,18 @@ export function RoomsList() {
   const { rooms } = useTeamState();
   const { agents, operator } = useTeam();
   const [filter, setFilter] = useState<RoomFilter>("all");
-  const last = (conv: number) => postsOf(app.convs[conv]).at(-1);
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 15_000);
+    return () => clearInterval(timer);
+  }, []);
+  const last = (room: RoomRecord) => room.activity?.latest;
   const name = (handle: string) => (handle === "operator" ? operator : (agents.find((agent) => agent.handle === handle)?.name ?? handle));
-  const decide = (room: RoomRecord) => waitingDecisions(room, postsOf(app.convs[room.conv])).length > 0;
-  const stopped = (room: RoomRecord) => stoppedChains(room, postsOf(app.convs[room.conv])).length > 0;
+  const decide = (room: RoomRecord) => waitingDecisions(room).length > 0;
+  const stopped = (room: RoomRecord) => stoppedChains(room).length > 0;
   const waiting = (room: RoomRecord) => decide(room) || stopped(room);
-  const rows = listRooms(rooms, filter, (room) => last(room.conv)?.at ?? room.created, waiting);
+  const activeAt = (room: RoomRecord) => last(room)?.at ?? room.created;
+  const rows = listRooms(rooms, filter, activeAt, waiting);
   const count = (id: RoomFilter) => listRooms(rooms, id, () => 0, waiting).length;
   return (
     <div className="list-body" data-rooms-list>
@@ -39,7 +46,7 @@ export function RoomsList() {
       </div>
       {rows.length === 0 && <div className="empty">{filter === "waiting" ? "Nothing waits on you." : `No ${filter === "all" ? "" : `${filter} `}rooms.`}</div>}
       {rows.map(([id, room]) => {
-        const post = last(room.conv);
+        const post = last(room);
         return (
           <button
             key={id}
@@ -54,6 +61,7 @@ export function RoomsList() {
               {!room.open && <span className="page-meta">closed</span>}
               {decide(room) && <span className="page-meta" data-room-waiting>Decide</span>}
               {stopped(room) && <span className="page-meta" data-room-waiting="stopped">Stopped</span>}
+              <span className="page-meta" data-room-age>{ago(activeAt(room), now)}</span>
             </span>
             {room.open && post && <span className="room-last small dim">{name(post.author)}: {post.text}</span>}
             {!room.open && room.summary && <span className="room-last small dim">{room.summary}</span>}

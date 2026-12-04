@@ -115,3 +115,14 @@ export class SkillsLibrary {
     return input.map((part, index) => (index === first && part.type === "text" ? { ...part, text: this.expand(part.text) } : part));
   }
 }
+
+let cachedDir = "";
+let cachedLibrary: SkillsLibrary | undefined;
+
+export function getSkillsLibrary(dir: string): SkillsLibrary {
+  if (!cachedLibrary || cachedDir !== dir) {
+    cachedDir = dir;
+    cachedLibrary = new SkillsLibrary(dir);
+  }
+  return cachedLibrary;
+}

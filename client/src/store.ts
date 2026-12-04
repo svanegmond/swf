@@ -1,8 +1,9 @@
 import { applyImmutable, type Op } from "@earendil-works/chord/delta";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { ConversationTranscript, type TranscriptItem } from "@earendil-works/pi-durable";
+import { ConversationTranscript, type EntryLoader, type TranscriptItem } from "@earendil-works/pi-durable";
 import { useSyncExternalStore } from "react";
-import { DOMAINS } from "../../shared/domains.ts";
+import { DOMAINS, type Domain } from "../../shared/domains.ts";
+import type { ConfigDomainMap, ConfigPush } from "../../shared/config-types.ts";
 import { branchesOf, findBranch, owningRoot, parseBranchesPush, type BranchArgs, type BranchResult, type BranchTree, type ConversationId, type EntryId } from "../../shared/branches.ts";
 import type { TeamState } from "../../shared/team.ts";
 import {
@@ -10,12 +11,14 @@ import {
   parseFocusPush,
   type ClientMessage,
   type EnabledProvider,
+  type KnownTopic,
   type PageListIndex,
   type PagesIndexPush,
   type RpcErrorCode,
   type ServerMessage,
   type SubmitWireContent,
   type TermServerMessage,
+  type TopicMap,
   type WorkspaceEntry,
   type WorkspaceList,
 } from "../../shared/protocol.ts";
@@ -25,25 +28,41 @@ import { browserFocusPersistence, browserStorage, type FocusPersistence } from "
 import { selectFocus, type FocusSelection, type FocusState } from "./focus/model.ts";
 import type { TreeScope } from "./navigator/scope.ts";
 import { markSeenInScope, pageIndexFromRows } from "./navigator/unread.ts";
+import { isFirstVisit, loadActive, loadSeen, saveActive, saveConvSeen, saveLastSeen } from "./store-storage.ts";
 import { uiState } from "./uistate.ts";
 
-const SEEN_KEY = "swf.lastSeen";
-const CONV_SEEN_KEY = "swf.convSeen";
-const ACTIVE_KEY = "swf.active";
+export type ModelMessage = {
+  role?: string;
+  content?: unknown;
+  model?: string;
+  stopReason?: string;
+  errorMessage?: string;
+  isError?: boolean;
+  toolCallId?: string;
+  durationMs?: number;
+  details?: unknown;
+  timestamp?: number;
+};
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
-export type EntryRecord = { id: number; kind: string; model?: any[]; data?: any; byTaskId?: number };
+export type EntryRecord = {
+  id: number;
+  kind: string;
+  model?: readonly ModelMessage[];
+  data?: Record<string, unknown>;
+  byTaskId?: number;
+};
+
 export type ViewValue = {
   conversation: { id: number };
   entries: EntryRecord[];
   before?: number;
-  docs: Record<string, any>;
+  docs: Record<string, unknown>;
 };
 
 export type ConvState = {
   value?: ViewValue;
   items: readonly TranscriptItem[];
-  docs: Record<string, any>;
+  docs: Record<string, unknown>;
 };
 
 export type AppState = {
@@ -56,7 +75,7 @@ export type AppState = {
   providers: readonly EnabledProvider[];
   convs: Record<number, ConvState>;
   /** Topic → last pushed data (pages, config domains, status, ...). */
-  topics: Record<string, any>;
+  topics: Partial<TopicMap> & Record<string, unknown>;
   errors: { id: number; message: string }[];
   /** bumped whenever the server process changes, so the UI can show "reloaded" */
   serverEpoch: number;
@@ -123,12 +142,14 @@ class Store {
   #focusHydrated = false;
   #ws: WebSocket | undefined;
   #transcripts = new Map<number, ConversationTranscript>();
-  /** Persistent watches (root, team members, rooms, the active conversation); re-attached with `from` after every reconnect. */
+  /** Persistent watches (root, team members); re-attached with `from` after every reconnect. */
   #watched = new Set<number | "root">();
   /** Live claims from mounted views (`hold`), counted so one view's unmount never drops another's watch. */
   #holds = new Map<number, number>();
+  /** The claim on the conversation the Agent panel shows; moves with `setActive`. */
+  #activeHold: (() => void) | undefined;
   #rpcId = 0;
-  #pending = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void }>();
+  #pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
   #termListeners = new Set<(message: TermServerMessage) => void>();
   #errorId = 0;
   #retryMs = 500;
@@ -150,18 +171,10 @@ class Store {
   }
 
   constructor() {
-    try {
-      this.state.lastSeen = JSON.parse(localStorage.getItem(SEEN_KEY) ?? "{}");
-    } catch {
-      // no localStorage (tests): start empty
-    }
-    try {
-      const convSeen = localStorage.getItem(CONV_SEEN_KEY);
-      this.#baselineUnmarked = convSeen === null;
-      this.state.convSeen = JSON.parse(convSeen ?? "{}");
-    } catch {
-      // no localStorage (tests): start empty
-    }
+    const marks = loadSeen();
+    this.state.lastSeen = marks.lastSeen;
+    this.state.convSeen = marks.convSeen;
+    this.#baselineUnmarked = marks.convBaselineUnmarked;
   }
 
   /** Load persisted focus once, before the first render. */
@@ -189,22 +202,6 @@ class Store {
     this.#set({ selection: next.selection });
   }
 
-  #firstVisit() {
-    try {
-      return localStorage.getItem(SEEN_KEY) === null;
-    } catch {
-      return false;
-    }
-  }
-
-  #saveSeen(lastSeen: Record<string, number>) {
-    try {
-      localStorage.setItem(SEEN_KEY, JSON.stringify(lastSeen));
-    } catch {
-      // ignore
-    }
-  }
-
   /** Mark a page viewed at `mtimeMs` (clears its unread dot). */
   markSeen(path: string, mtimeMs: number) {
     const fileMtimes = { ...this.state.fileMtimes, [path]: mtimeMs };
@@ -212,7 +209,7 @@ class Store {
       this.state.lastSeen[path] !== undefined && this.state.lastSeen[path]! >= mtimeMs
         ? this.state.lastSeen
         : { ...this.state.lastSeen, [path]: mtimeMs };
-    if (lastSeen !== this.state.lastSeen) this.#saveSeen(lastSeen);
+    if (lastSeen !== this.state.lastSeen) saveLastSeen(lastSeen);
     this.#set({ fileMtimes, lastSeen });
   }
 
@@ -220,18 +217,14 @@ class Store {
   markConvSeen(conv: number, entryId: number) {
     if (entryId <= (this.state.convSeen[conv] ?? -1)) return;
     const convSeen = { ...this.state.convSeen, [conv]: entryId };
-    try {
-      localStorage.setItem(CONV_SEEN_KEY, JSON.stringify(convSeen));
-    } catch {
-      // storage disabled or full: the mark below still updates in memory and lasts this page only
-    }
+    saveConvSeen(convSeen);
     this.#set({ convSeen });
   }
 
   /** Clear unread dots for files in `scope`. Leaves other scopes alone. */
   markAllSeen(scope: TreeScope) {
     const lastSeen = markSeenInScope(this.state.lastSeen, this.state.fileMtimes, this.state.entries, scope);
-    this.#saveSeen(lastSeen);
+    saveLastSeen(lastSeen);
     this.#set({ lastSeen });
   }
 
@@ -258,10 +251,10 @@ class Store {
     try {
       const index = await this.rpc<PageListIndex>("pages_list", { index: true });
       const next = pageIndexFromRows(this.state.lastSeen, this.state.fileMtimes, index.pages, index.truncated === true, {
-        firstVisit: this.#firstVisit(),
+        firstVisit: isFirstVisit(),
         baselined: this.#seenBaseline,
       });
-      if (next.changed) this.#saveSeen(next.lastSeen);
+      if (next.changed) saveLastSeen(next.lastSeen);
       this.#seenBaseline = next.seenBaseline;
       this.#set({ fileMtimes: next.fileMtimes, lastSeen: next.lastSeen });
     } catch {
@@ -302,7 +295,10 @@ class Store {
       for (const conv of new Set<number | "root">([...this.#watched, ...this.#holds.keys()])) this.#sendWatch(conv);
       void this.refreshWorkspace("");
       void this.refreshPagesIndex();
-      void this.refreshConfig().catch(() => {});
+      void this.refreshConfig().catch((error) => {
+        const message = error instanceof Error ? error.message : String(error);
+        this.reportError(`Failed to load config: ${message}`);
+      });
       void this.refreshTeam();
     };
     ws.onmessage = (event) => this.#onMessage(JSON.parse(event.data as string) as ServerMessage);
@@ -325,7 +321,7 @@ class Store {
     let transcript = this.#transcripts.get(id);
     if (!transcript) {
       transcript = new ConversationTranscript(
-        (query, limit) => this.rpc("entries_list", { conv: id, query, limit }),
+        (query, limit) => this.rpc<Awaited<ReturnType<EntryLoader>>>("entries_list", { conv: id, query, limit }),
         { pageSize: 40 },
       );
       this.#transcripts.set(id, transcript);
@@ -345,11 +341,7 @@ class Store {
         const restarted = this.state.bootedAt !== 0 && this.state.bootedAt !== message.bootedAt;
         let restore: number | undefined;
         if (this.state.activeId === 0) {
-          try {
-            restore = Number(sessionStorage.getItem(ACTIVE_KEY)) || undefined;
-          } catch {
-            // storage disabled: start on Lead
-          }
+          restore = loadActive();
         }
         this.#set({
           rootId: message.rootId,
@@ -397,7 +389,6 @@ class Store {
         } else {
           this.#set({ topics: { ...this.state.topics, [message.topic]: message.data } });
           if (message.topic === "config:settings") void this.refreshTeam();
-          if (message.topic === "team") this.#watchRooms(message.data as TeamState);
           const selection = parseFocusPush(message.topic, message.data);
           if (selection) this.select(selection);
         }
@@ -456,15 +447,14 @@ class Store {
     this.#set({ convs });
   }
 
-  /** Switch the composer and agent transcript to `conv` (and start watching it). */
+  /** Switch the composer and agent transcript to `conv`. Only the shown conversation, Lead and the team members stay watched; the rest is watched while a view holds it. */
   setActive(conv: number) {
-    if (conv !== this.state.rootId) this.watch(conv);
+    // claim the new conversation before dropping the old, so re-selecting one never unwatches it
+    const release = this.#activeHold;
+    this.#activeHold = conv === this.state.rootId ? undefined : this.hold(conv);
+    release?.();
     this.#set({ activeId: conv });
-    try {
-      sessionStorage.setItem(ACTIVE_KEY, String(conv));
-    } catch {
-      // storage disabled: a reload starts on Lead
-    }
+    saveActive(conv);
   }
 
   /** Show `handle`'s conversation in the Agent panel. Focus is untouched. */
@@ -483,7 +473,6 @@ class Store {
       if (team[selected] === undefined) this.setActive(this.state.rootId);
       const state = await this.rpc<TeamState>("team_state");
       this.#set({ topics: { ...this.state.topics, team: state } });
-      this.#watchRooms(state);
     } catch (error) {
       if (error instanceof RpcError && error.code === "extension-off") {
         const activeWasMember = selectedAgentHandle(this.state) !== "lead";
@@ -492,11 +481,6 @@ class Store {
       }
       // other failures leave the team view as it was; the next push or connect refreshes it
     }
-  }
-
-  /** Every room stays watched, so the Rooms list has each room's newest post. */
-  #watchRooms(state: TeamState) {
-    for (const room of Object.values(state.rooms)) if (!this.#watched.has(room.conv)) this.watch(room.conv);
   }
 
   onTerminal(listener: (message: TermServerMessage) => void): () => void {
@@ -617,12 +601,11 @@ class Store {
     const replaced = this.state.topics[BRANCHES_TOPIC] !== undefined;
     this.#set({ topics: { ...this.state.topics, [BRANCHES_TOPIC]: tree } });
     for (const root of tree.roots) {
-      if (!this.#watched.has(root.conversationId)) this.watch(root.conversationId);
-      for (const branch of branchesOf(root)) {
-        if (this.#watched.has(branch.conversationId)) continue;
-        if (replaced && this.#baselineUnmarked) this.markConvSeen(branch.conversationId, 0);
-        this.watch(branch.conversationId);
-      }
+      // Lead and team members keep live run state; helpers and branches are watched only while shown or held, and the tree's latestEntryId stands in for their unread marks
+      if (root.handle !== undefined && !this.#watched.has(root.conversationId)) this.watch(root.conversationId);
+      if (!this.#baselineUnmarked) continue;
+      // first load counts what exists as seen; a branch that appears later starts unseen
+      for (const branch of branchesOf(root)) this.markConvSeen(branch.conversationId, replaced ? 0 : (branch.latestEntryId ?? 0));
     }
   }
 
@@ -646,11 +629,11 @@ class Store {
   }
 
   /** Rejects at once while disconnected, and on a lost connection, so no caller waits on a reply that cannot come. */
-  rpc<T = any>(method: OperationName | IntegrationOperationName, params?: unknown): Promise<T> {
+  rpc<T = unknown>(method: OperationName | IntegrationOperationName, params?: unknown): Promise<T> {
     if (this.#ws?.readyState !== WebSocket.OPEN) return Promise.reject(new Error(`${method}: not connected to the factory`));
     const id = ++this.#rpcId;
     return new Promise<T>((resolve, reject) => {
-      this.#pending.set(id, { resolve, reject });
+      this.#pending.set(id, { resolve: resolve as (value: unknown) => void, reject });
       this.#send({ t: "rpc", id, method, params });
     });
   }
@@ -669,8 +652,14 @@ class Store {
   }
 }
 
+declare global {
+  interface Window {
+    __swf?: Store;
+  }
+}
+
 export const store = new Store();
-if (typeof window !== "undefined") (window as any).__swf = store;
+if (typeof window !== "undefined") window.__swf = store;
 
 export function useApp(): AppState {
   return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
@@ -679,10 +668,13 @@ export function useApp(): AppState {
 export function useConv(conv: number): ConvState {
   return useApp().convs[conv] ?? EMPTY_CONV;
 }
-export function useTopic<T = any>(topic: string): T | undefined {
+export function useTopic<K extends KnownTopic>(topic: K): TopicMap[K] | undefined;
+export function useTopic<T = unknown>(topic: string): T | undefined;
+export function useTopic(topic: string): unknown {
   return useApp().topics[topic];
 }
 /** The current document of a .swf config domain (settings, cron, themes, ui), or undefined until fetched. */
-export function useConfig<T = any>(domain: string): T | undefined {
-  return useApp().topics[`config:${domain}`]?.document;
+export function useConfig<K extends Domain>(domain: K): ConfigDomainMap[K] | undefined {
+  const push = useApp().topics[`config:${domain}`] as ConfigPush<K> | undefined;
+  return push?.document;
 }

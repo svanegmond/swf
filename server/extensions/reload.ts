@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Extension } from "@earendil-works/pi-durable";
 import { opt, str } from "@earendil-works/pi-schema";
@@ -72,33 +72,77 @@ function check(command: string[], cwd: string, signal: AbortSignal | undefined):
 
 const HARNESS_CHECK = fileURLToPath(new URL("../harness-check.ts", import.meta.url));
 
-export type HarnessCheck = { workspace: string; builtInOperations: readonly string[]; builtInExtensions: readonly { name: string; tools: { name: string }[] }[] };
+const DEFAULT_HARNESS_COMPILER_OPTIONS = {
+  target: "ES2023",
+  lib: ["ES2023"],
+  types: ["node"],
+  strict: true,
+  allowJs: true,
+  allowImportingTsExtensions: true,
+  erasableSyntaxOnly: true,
+  verbatimModuleSyntax: true,
+  skipLibCheck: true,
+  resolveJsonModule: true,
+};
 
-export type ReloadMode = "development" | "immutable";
-
-export function reloadMode(codeRoot: string): ReloadMode {
-  return existsSync(join(codeRoot, ".swf-immutable")) ? "immutable" : "development";
+function hasMountSources(dir: string): boolean {
+  if (!existsSync(dir)) return false;
+  return readdirSync(dir, { recursive: true, withFileTypes: true }).some(
+    (entry) => (entry.isFile() || entry.isSymbolicLink()) && /\.(ts|mjs)$/.test(entry.name),
+  );
 }
 
+function writeMountTsconfig(scratchDir: string, codeRoot: string, workspace: string, harnessDir: string): string {
+  const mountConfig = join(harnessDir, "tsconfig.json");
+  const installConfig = join(codeRoot, "harness_engineering", "tsconfig.json");
+  const baseConfig = existsSync(mountConfig) ? mountConfig : existsSync(installConfig) ? installConfig : undefined;
+  const configPath = join(scratchDir, "tsconfig.mount.json");
+  writeFileSync(
+    configPath,
+    JSON.stringify({
+      ...(baseConfig ? { extends: baseConfig } : {}),
+      compilerOptions: {
+        ...(baseConfig ? {} : DEFAULT_HARNESS_COMPILER_OPTIONS),
+        module: "esnext",
+        moduleResolution: "bundler",
+        noEmit: true,
+        rootDir: harnessDir,
+        typeRoots: [join(workspace, "node_modules", "@types"), join(codeRoot, "node_modules", "@types")],
+      },
+      include: [join(harnessDir, "**/*.ts"), join(harnessDir, "**/*.mjs")],
+    }),
+  );
+  return configPath;
+}
+
+export type HarnessCheck = { workspace: string; builtInOperations: readonly string[]; builtInExtensions: readonly { name: string; tools: { name: string }[] }[] };
+
 /**
- * The development gate in front of every restart: typecheck, build into a scratch directory, then dry-load the workspace's harness_engineering/
- * (a mount's modules are not in the install's tsconfig, and a module that fails to load only shows at boot).
+ * Gate in front of every restart: typecheck and build codeRoot into a scratch directory, typecheck a mounted
+ * workspace's harness_engineering/ (using the install's tsc and types), then dry-load workspace harness_engineering/.
  * Returns the refusal, or undefined when the tree is sound.
  */
-export async function checkTree(codeRoot: string, harness?: HarnessCheck, signal?: AbortSignal, onStep?: (label: string) => void, mode: ReloadMode = reloadMode(codeRoot)): Promise<string | undefined> {
+export async function checkTree(codeRoot: string, harness?: HarnessCheck, signal?: AbortSignal, onStep?: (label: string) => void): Promise<string | undefined> {
   const steps: { command: string[]; cwd: string; label: string }[] = [];
-  let scratchOutDir: string | undefined;
-  if (mode === "development") {
-    scratchOutDir = mkdtempSync(join(tmpdir(), "swf-reload-"));
-    steps.push(
-      { command: ["npm", "run", "typecheck"], cwd: codeRoot, label: "npm run typecheck" },
-      { command: ["npm", "run", "build", "--", "--outDir", scratchOutDir, "--emptyOutDir"], cwd: codeRoot, label: "npm run build" },
-    );
-  }
+  const scratchDir = mkdtempSync(join(tmpdir(), "swf-reload-"));
+  const scratchOutDir = join(scratchDir, "dist");
+  steps.push(
+    { command: ["npm", "run", "typecheck"], cwd: codeRoot, label: "npm run typecheck" },
+    { command: ["npm", "run", "build", "--", "--outDir", scratchOutDir, "--emptyOutDir"], cwd: codeRoot, label: "npm run build" },
+  );
   try {
     if (harness) {
       const { workspace, builtInOperations, builtInExtensions } = harness;
-      steps.push({ command: ["node", HARNESS_CHECK, join(workspace, "harness_engineering"), workspace, builtInOperations.join(","), JSON.stringify(builtInExtensions)], cwd: workspace, label: "harness_engineering load" });
+      const harnessDir = join(workspace, "harness_engineering");
+      if (resolve(workspace) !== resolve(codeRoot) && hasMountSources(harnessDir)) {
+        const mountTsconfig = writeMountTsconfig(scratchDir, codeRoot, workspace, harnessDir);
+        steps.push({
+          command: [join(codeRoot, "node_modules", ".bin", "tsc"), "--noEmit", "-p", mountTsconfig],
+          cwd: workspace,
+          label: "harness_engineering typecheck",
+        });
+      }
+      steps.push({ command: ["node", HARNESS_CHECK, harnessDir, workspace, builtInOperations.join(","), JSON.stringify(builtInExtensions)], cwd: workspace, label: "harness_engineering load" });
     }
     for (const { command, cwd, label } of steps) {
       onStep?.(label);
@@ -106,7 +150,7 @@ export async function checkTree(codeRoot: string, harness?: HarnessCheck, signal
       if (error) return `Reload refused. ${error}`;
     }
   } finally {
-    if (scratchOutDir) rmSync(scratchOutDir, { recursive: true, force: true });
+    rmSync(scratchDir, { recursive: true, force: true });
   }
   return undefined;
 }
@@ -116,7 +160,7 @@ function afterRestart(sentinel: ReloadSentinel, buildErrorLog: string, codeRoot:
     const { to, rescue } = sentinel.rolledBack;
     throw new Error(`Rolled back to swf-good ${to}; ${rescue ? `your change is saved on ${rescue}` : "there was nothing to save"}. The reload did not ship.`);
   }
-  if (reloadMode(codeRoot) === "development" && existsSync(buildErrorLog)) throw new Error("Reload failed. The supervisor client build failed. Check .swf/build-error.log.");
+  if (existsSync(buildErrorLog)) throw new Error("Reload failed. The supervisor client build failed. Check .swf/build-error.log.");
   const at = new Date(sentinel.bootedAt ?? 0).toISOString();
   if (sentinel.loadErrors?.length) {
     throw new Error(`Restarted at ${at}, but these harness modules did not load and are not running:\n${sentinel.loadErrors.join("\n")}\nFix them, then reload again.`);
@@ -173,7 +217,7 @@ export function reloadOperation({ sentinelFile, buildErrorLog, exit, codeRoot = 
   return operation({
     name: "factory_reload",
     description:
-      "In development, typecheck and build the factory source before restarting. In hosted production, keep the installed source immutable and dry-load workspace harness_engineering/ without rebuilding it. On failure, return the command and its errors without restarting or reverting your edits. Run tests before calling. The conversation and current run survive the restart. After this call returns Reloaded, verify the change.",
+      "Typecheck and build the factory source before restarting, then dry-load workspace harness_engineering/. On failure, return the command and its errors without restarting or reverting your edits. Run tests before calling. The conversation and current run survive the restart. After this call returns Reloaded, verify the change.",
     args: { reason: opt(str({ description: "Why, for the log" })) },
     replay: "safe",
     run: (args, task) => (task ? fromAgent(args.reason, task) : fromBrowser(args.reason)),

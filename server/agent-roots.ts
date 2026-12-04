@@ -103,32 +103,18 @@ export async function agentRootOf(tx: Tx, id: ConversationId): Promise<AgentRoot
   return (await tx.doc(AgentRoots))[String(id)];
 }
 
-async function labelFromFirstUser(tx: Tx, id: ConversationId): Promise<string> {
-  const page = await tx.scanEntries({ conversationId: id, order: "ascending" }, 20);
-  const user = page.items.find((entry) => entry.kind === "pi.user");
-  return user === undefined ? `Conversation ${id}` : labelFromTask(textOf(user.model?.[0]));
-}
+const CRON_ADMIT_TASK = "swf.cron-admit";
 
-/** Task-owned conversations missing from the index (pre-av33 or failed registration) still appear in the tree. */
-export async function backfillAgentRoots(tx: Tx): Promise<void> {
+/** Drops agent-root rows for cron admit child conversations; idempotent across startups. */
+export async function purgeCronAgentRoots(tx: Tx): Promise<void> {
   const table = await tx.doc(AgentRoots);
-  let cursor: Cursor | undefined;
-  for (;;) {
-    const page = await tx.scanConversations({ order: "ascending" }, 100, cursor);
-    for (const record of page.items) {
-      const id = record.id;
-      if (table[String(id)] !== undefined) continue;
-      const conv = await tx.conversation(id);
-      if (conv?.owner === undefined) continue;
-      table[String(id)] = {
-        label: await labelFromFirstUser(tx, id),
-        spawnLeadId: conv.owner.conversationId,
-        spawnCallId: `backfill:${id}`,
-        spawnEntryId: 0 as EntryId,
-      };
-    }
-    if (page.next === undefined) break;
-    cursor = page.next;
+  for (const key of Object.keys(table)) {
+    const id = Number(key) as ConversationId;
+    const conv = await tx.conversation(id);
+    const taskId = conv?.owner?.taskId;
+    if (taskId === undefined) continue;
+    const task = await tx.task(taskId);
+    if (task?.kind === CRON_ADMIT_TASK) delete table[key];
   }
 }
 
@@ -144,6 +130,7 @@ export async function archiveAgentRoot(tx: Tx, id: ConversationId, archived: boo
 export async function ensureAgentRootsDoc(harness: Harness): Promise<void> {
   await harness.commit(async (tx) => {
     await tx.doc(AgentRoots);
+    await purgeCronAgentRoots(tx);
   }, BACKGROUND_CONTEXT);
 }
 

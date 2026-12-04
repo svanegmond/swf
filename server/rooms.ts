@@ -12,7 +12,7 @@ import {
   type SubmissionId,
   type Tx,
 } from "@earendil-works/pi-durable";
-import { addressees, answerOf, DELIVERY_ENTRY, HOP_LIMIT, POST_ENTRY, TEAM_ROOM, type Decision, type PostData, type RoomRecord, type StatusLine, type TeamState } from "../shared/team.ts";
+import { addressees, answerOf, circuitBreakerReason, DELIVERY_ENTRY, POST_ENTRY, roomActivity, TEAM_ROOM, type Decision, type PostData, type RoomRecord, type StatusLine, type TeamState } from "../shared/team.ts";
 import type { EffectiveSettings } from "./effective-settings.ts";
 import type { Settings } from "./config.ts";
 import { roster, TeamAgents } from "./team.ts";
@@ -38,11 +38,13 @@ const RoomLog = defineDoc<{ posts: number }>({
 /** Harness commits for the browser, a tool call's commits for an agent. */
 export type Access = DocumentReader & { commit<T>(change: (tx: Tx) => T | Promise<T>, context: Context): Promise<T> };
 
-type DeliveryInput = { room: string; post: string; author: string; conv: ConversationId; content: string; hop: number };
-/** The room post and hop this entry delivered to one participant. */
-type DeliveryData = { room: string; post: string; author: string; hop: number };
-/** Hop and the delivery that started this run, when the generation was woken by a room post. */
-export type InRun = { hop: number; delivery?: { room: string; post: string } };
+type DeliveryInput = { room: string; post: string; author: string; conv: ConversationId; recipient?: string; content: string; hop: number; since?: string; multiple?: boolean };
+/** The room post and hop this entry delivered to one participant. `since` is the participant's cursor before this delivery, for bulk-landing coalescing; `multiple` marks >1 post addressing this participant. */
+type DeliveryData = { room: string; post: string; author: string; hop: number; since?: string; multiple?: boolean };
+/** Hop and the delivery that started this run, when the generation was woken by a room post. `post` is omitted when >1 post addressed the agent; `delivery` is omitted when >1 room woke the same turn. */
+export type InRun = { hop: number; delivery?: { room: string; post?: string } };
+
+type AbortSubmission = (id: SubmissionId, context: Context, conversationId: ConversationId) => Promise<string>;
 
 async function* scan(tx: Tx, query: EntryQuery): AsyncGenerator<EntryRecord> {
   let cursor;
@@ -53,14 +55,49 @@ async function* scan(tx: Tx, query: EntryQuery): AsyncGenerator<EntryRecord> {
   } while (cursor !== undefined);
 }
 
-function postLine(post: PostData, name: (handle: string) => string, rooms: PostData[]): string {
-  const to = addressees(post, rooms).map((handle) => (post.decision && handle === "operator" ? `${name(handle)} (decision)` : name(handle)));
-  return `${post.id} ${name(post.author)}${to.length ? ` → ${to.join(", ")}` : ""}${post.replyTo ? ` (reply to ${post.replyTo})` : ""}\n${post.text}`;
+function formatTimestamp(at: number): string {
+  return new Date(at).toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+function addressNoteFor(post: PostData, recipient: string | undefined, timeline: PostData[]): string {
+  if (recipient === undefined || post.author === recipient) return "";
+  if (post.mentions.includes(recipient)) return "mentions you";
+  if (post.mentions.includes("all")) return "mentions all";
+  const target = post.replyTo === undefined ? undefined : timeline.find((each) => each.id === post.replyTo);
+  if (target?.author === recipient) return "reply to you";
+  return "";
+}
+
+function postLine(post: PostData, name: (handle: string) => string, timeline: PostData[], recipient?: string): string {
+  const to = addressees(post, timeline).map((handle) => (post.decision && handle === "operator" ? `${name(handle)} (decision)` : name(handle)));
+  const qualifiers = [post.replyTo ? `reply to ${post.replyTo}` : "", addressNoteFor(post, recipient, timeline)].filter(Boolean);
+  const paren = qualifiers.length ? ` (${qualifiers.join(", ")})` : "";
+  return `${post.id} ${name(post.author)}${to.length ? ` → ${to.join(", ")}` : ""}${paren} [${formatTimestamp(post.at)}]\n${post.text}`;
 }
 
 /** Rooms, posts, delivery and status lines: the one writer behind the team tools and the team RPCs. */
 export class Rooms {
   readonly effective: EffectiveSettings;
+  #abortSubmission?: AbortSubmission;
+  #deliveryChains = new Map<string, Promise<void>>();
+
+  /** Bind `harness.abortSubmission` after Harness.open so queued deliveries for the same room can be bulk-landed. */
+  bindAbortSubmission(abort: AbortSubmission): void {
+    this.#abortSubmission = abort;
+  }
+
+  /** Serialize concurrent delivery tasks for the same `(conv, room)` so burst mentions always coalesce cleanly. */
+  async #serialized(key: string, fn: () => Promise<void>): Promise<void> {
+    const prev = this.#deliveryChains.get(key) ?? Promise.resolve();
+    const next = prev.then(fn, fn);
+    const cleanup = () => {
+      if (this.#deliveryChains.get(key) === tail) this.#deliveryChains.delete(key);
+    };
+    const tail = next.then(cleanup, cleanup);
+    this.#deliveryChains.set(key, tail);
+    await next;
+  }
+
   /** One post reaching one participant's own conversation. Request ids make a restart deliver it once. */
   readonly Delivery = defineTask<DeliveryInput, { phase: "deliver" }, null>({
     name: "team.delivery",
@@ -68,13 +105,56 @@ export class Rooms {
     initial: () => ({ phase: "deliver" }),
     phases: {
       deliver: async (task, runtime, taskContext) => {
-        const { room, post, author, conv, content, hop } = task.input;
-        const open = (await runtime.snapshot(TeamRooms, taskContext))?.[room]?.open === true;
-        const agent = (await runtime.conversation(conv, taskContext))!;
-        if (open) await agent.submit(
-          { type: "input", content, whenBusy: "followUp", requestId: `team:${task.id}`, entry: { kind: DELIVERY_ENTRY, data: { room, post, author, hop } satisfies DeliveryData } },
-          taskContext,
-        );
+        const { room, post, author, conv, hop } = task.input;
+        await this.#serialized(`${conv}:${room}`, async () => {
+          const record = (await runtime.snapshot(TeamRooms, taskContext))?.[room];
+          const open = record?.open === true;
+          const agent = (await runtime.conversation(conv, taskContext))!;
+          if (open) {
+            let content = task.input.content;
+            let effectiveSince = task.input.since;
+            let multiple = task.input.multiple === true;
+            let coalesced = false;
+            if (this.#abortSubmission) {
+              const items = (await runtime.snapshot(InboxDoc, conv, taskContext))?.items ?? [];
+              for (const item of items) {
+                const entry = item.entry as { kind?: string; data?: DeliveryData } | undefined;
+                if (item.mode === "write" || entry?.kind !== DELIVERY_ENTRY || entry.data?.room !== room) continue;
+                const res = await this.#abortSubmission(item.id, taskContext, conv);
+                if (res === "aborted") {
+                  if (!coalesced) {
+                    effectiveSince = entry.data.since;
+                    coalesced = true;
+                  }
+                }
+              }
+            }
+            if (coalesced && record) {
+              let timeline: PostData[] = [];
+              await runtime.commit(async (tx) => {
+                timeline = await this.#posts(tx, record.conv);
+                return undefined;
+              }, taskContext);
+              const upto = timeline.findIndex((p) => p.id === post);
+              const slice = upto === -1 ? timeline : timeline.slice(0, upto + 1);
+              const built = this.#deliveryFromCursor(room, record.title, task.input.recipient, effectiveSince, slice);
+              content = built.content;
+              multiple = built.multiple;
+            }
+            const data: DeliveryData = {
+              room,
+              post,
+              author,
+              hop,
+              ...(effectiveSince !== undefined ? { since: effectiveSince } : {}),
+              ...(multiple ? { multiple: true } : {}),
+            };
+            await agent.submit(
+              { type: "input", content, whenBusy: "followUp", requestId: `team:${task.id}`, entry: { kind: DELIVERY_ENTRY, data } },
+              taskContext,
+            );
+          }
+        });
         await runtime.commit(() => ({ status: "terminal", outcome: { status: "completed", result: null } }), taskContext);
       },
     },
@@ -127,40 +207,51 @@ export class Rooms {
     const log = await tx.doc(RoomLog, record.conv as ConversationId);
     log.posts += 1;
     const post: PostData = { id: `p${log.posts}`, author, text, mentions: [...new Set(addressed)], ...(replyTo ? { replyTo } : {}), ...(decision ? { decision } : {}), ...(decisionAnswer ? { decisionAnswer: true as const } : {}), hop, at: Date.now() };
+    const stopped = circuitBreakerReason(prior, post, this.effective.settings.team.circuitBreaker);
+    if (stopped !== undefined) post.stopped = stopped;
     await tx.appendEntry(record.conv as ConversationId, { kind: POST_ENTRY, data: post });
     const timeline = [...prior, post];
+    record.activity = roomActivity(timeline);
     if (author !== "operator") cursors[`${room}:${author}`] = post.id;
-    if (decision || hop >= HOP_LIMIT) return post;
+    if (decision || stopped !== undefined) return post;
     const listed = roster(this.effective.settings).map((agent) => agent.handle);
     for (const handle of record.participants) {
       const conv = handle === "lead" ? ROOT_CONVERSATION_ID : index[handle];
       if (handle === author || !listed.includes(handle) || conv === undefined) continue;
       const mentioned = post.mentions.includes(handle) || post.mentions.includes("all");
       if (!mentioned && target?.author !== handle) continue;
-      const note = post.mentions.includes(handle) ? " (mentions you)" : mentioned ? " (mentions all)" : " (reply to you)";
-      const head = `From ${this.name(author)} in ${record.title} [room ${room}, post ${post.id}${replyTo ? `, reply to ${replyTo}` : ""}]${note}\n${text}`;
-      const content = this.#deliveryContent(room, handle, timeline, cursors, head);
+      const since = cursors[`${room}:${handle}`];
+      const { content, multiple } = this.#deliveryFromCursor(room, record.title, handle, since, timeline);
       cursors[`${room}:${handle}`] = post.id;
-      await tx.createTask(this.Delivery, { room, post: post.id, author, conv, content, hop }, { ownership: { kind: "conversation" }, conversationId: record.conv as ConversationId, background: true });
+      await tx.createTask(
+        this.Delivery,
+        { room, post: post.id, author, conv, recipient: handle, content, hop, ...(since !== undefined ? { since } : {}), ...(multiple ? { multiple: true } : {}) },
+        { ownership: { kind: "conversation" }, conversationId: record.conv as ConversationId, background: true },
+      );
     }
     return post;
   }
 
   /**
-   * Hop and the waking delivery come from the newest delivery entry in this generation.
-   * `team_send` defaults room/replyTo from that delivery when the agent omits them.
+   * Hop and the waking delivery come from the delivery entries placed in this generation.
+   * `team_send` defaults room/replyTo when unambiguous: a single addressing post defaults both,
+   * multiple posts in one room default only `room`, and deliveries across >1 room default neither.
    */
   async inRun(access: Access, context: Context, conv: ConversationId): Promise<InRun> {
     const first = (await access.snapshot(LiveDoc, conv, context))?.run?.first;
     if (first === undefined) return { hop: 0 };
     return access.commit(async (tx) => {
+      const deliveries: DeliveryData[] = [];
       for await (const entry of scan(tx, { conversationId: conv, minEntryId: first, order: "descending" })) {
-        if (entry.kind === DELIVERY_ENTRY) {
-          const data = entry.data as DeliveryData;
-          return { hop: data.hop + 1, delivery: { room: data.room, post: data.post } };
-        }
+        if (entry.kind === DELIVERY_ENTRY) deliveries.push(entry.data as DeliveryData);
       }
-      return { hop: 0 };
+      if (deliveries.length === 0) return { hop: 0 };
+      const hop = Math.max(...deliveries.map((d) => d.hop)) + 1;
+      const rooms = new Set(deliveries.map((d) => d.room));
+      if (rooms.size > 1) return { hop };
+      const newest = deliveries[0]!;
+      const ambiguousPost = deliveries.length > 1 || newest.multiple === true;
+      return { hop, delivery: ambiguousPost ? { room: newest.room } : { room: newest.room, post: newest.post } };
     }, context);
   }
 
@@ -346,18 +437,34 @@ export class Rooms {
     return lines.join("\n");
   }
 
-  /** Unread posts since this handle's cursor, capped, then the waking post. */
-  #deliveryContent(room: string, handle: string, timeline: PostData[], cursors: Record<string, string>, head: string): string {
-    const last = cursors[`${room}:${handle}`];
+  /** Unified chronological catch-up from `last` cursor through the newest post in `timeline`, preserving addressee markers on every post. */
+  #deliveryFromCursor(room: string, title: string, recipient: string | undefined, last: string | undefined, timeline: PostData[]): { content: string; multiple: boolean } {
     const index = last === undefined ? -1 : timeline.findIndex((post) => post.id === last);
     const from = last === undefined ? 0 : index === -1 ? Math.max(0, timeline.length - 1) : index + 1;
-    const unread = timeline.slice(from, -1);
-    if (unread.length === 0) return head;
-    const omitted = Math.max(0, unread.length - CATCH_UP_CAP);
-    const shown = omitted > 0 ? unread.slice(-CATCH_UP_CAP) : unread;
-    const lead = omitted > 0 ? `(${omitted} earlier posts omitted)\n\n` : "";
-    const catchUp = shown.map((post) => postLine(post, (h) => this.name(h), timeline)).join("\n\n");
-    return `While you were away in ${room}:\n${lead}${catchUp}\n\n---\n${head}`;
+    const all = timeline.slice(from);
+    if (all.length === 0) return { content: "", multiple: false };
+
+    if (all.length === 1) {
+      const only = all[0]!;
+      const to = addressees(only, timeline).map((handle) => (only.decision && handle === "operator" ? `${this.name(handle)} (decision)` : this.name(handle)));
+      const qualifiers = [only.replyTo ? `reply to ${only.replyTo}` : "", addressNoteFor(only, recipient, timeline)].filter(Boolean);
+      const paren = qualifiers.length ? ` (${qualifiers.join(", ")})` : "";
+      const header = `#${title} [room ${room}, post ${only.id}, ${formatTimestamp(only.at)}] · ${this.name(only.author)}${to.length ? ` → ${to.join(", ")}` : ""}${paren}`;
+      return { content: `${header}\n${only.text}`, multiple: false };
+    }
+
+    const maxShown = CATCH_UP_CAP + 1;
+    const omitted = Math.max(0, all.length - maxShown);
+    const shown = omitted > 0 ? all.slice(-maxShown) : all;
+    const first = shown[0]!;
+    const latest = shown[shown.length - 1]!;
+    const addressingCount = shown.filter((post) => addressNoteFor(post, recipient, timeline) !== "").length;
+    const summary = `#${title} [room ${room}, posts ${first.id}..${latest.id}, ${formatTimestamp(first.at)}..${formatTimestamp(latest.at)}] · ${shown.length} posts (${addressingCount} addressing you)`;
+    const parts: string[] = [summary];
+    if (omitted > 0) parts.push(`(${omitted} earlier posts omitted)`);
+    parts.push(...shown.map((post) => postLine(post, (h) => this.name(h), timeline, recipient)));
+    if (addressingCount > 1) parts.push("(Multiple posts addressed you; pass explicit replyTo or @mentions when replying.)");
+    return { content: parts.join("\n\n"), multiple: addressingCount > 1 };
   }
 
   async #posts(tx: Tx, conv: number): Promise<PostData[]> {

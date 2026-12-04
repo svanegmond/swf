@@ -1,7 +1,7 @@
 // A separate, read-only process that exports the factory's state to Prometheus straight from its SQLite file, so monitoring
 // keeps working when the factory process is down or wedged. pi-durable opens the storage with `readOnly: true`: nothing here
 // can write, resume a run or start a task.
-//   SWF_ROOT=/var/lib/swf/main EXPORTER_PORT=9464 node server/exporter.ts
+//   SWF_ROOT=/path/to/factory EXPORTER_PORT=9464 node server/exporter.ts
 import { createServer } from "node:http";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";

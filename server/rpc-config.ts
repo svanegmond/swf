@@ -1,4 +1,3 @@
-import { existsSync, readFileSync } from "node:fs";
 import { arr, bool, int, oneOf, opt, str } from "@earendil-works/pi-schema";
 import {
   AGENT_CATALOG_MAX_LIMIT,
@@ -11,15 +10,11 @@ import { CATALOG_SORTS } from "../shared/catalog-types.ts";
 import { EXPENSE_TIERS } from "../shared/expense-tier.ts";
 import { catalogRows } from "./openrouter-capability.ts";
 import { EXTENSION_INFO } from "./extensions/info.ts";
-import type { SnippetsService } from "./snippets.ts";
 import type { HarnessLoad } from "./harness-dir.ts";
-import { atomicWrite } from "./fsutil.ts";
-import { composePrompt, workspaceBase } from "./extensions/factory.ts";
 import type { Factory } from "./factory.ts";
 import { operation, type Operation } from "./operations.ts";
-import { agentPromptFile, conversationAgent, conversationOwner } from "./team.ts";
 
-export function settingsOperations(factory: Factory, snippets: SnippetsService, harnessDir: () => HarnessLoad): Operation[] {
+export function settingsOperations(factory: Factory, harnessDir: () => HarnessLoad): Operation[] {
   return [
     operation({
       name: "harness_list",
@@ -67,7 +62,14 @@ export function settingsOperations(factory: Factory, snippets: SnippetsService, 
         refs: opt(arr(str(), { description: "Return rows for these refs only; other filter fields are ignored" })),
       },
       run: async (args) => {
-        if (args.refresh) await factory.catalog?.refresh().catch(() => {});
+        let refreshError: string | null = null;
+        if (args.refresh && factory.catalog) {
+          try {
+            await factory.catalog.refresh();
+          } catch (error) {
+            refreshError = error instanceof Error ? error.message : String(error);
+          }
+        }
         await factory.models.refresh();
         factory.rebuildCompactionOverrides();
         const snapshot = factory.catalog?.snapshot();
@@ -76,7 +78,7 @@ export function settingsOperations(factory: Factory, snippets: SnippetsService, 
           providers: factory.providers,
           fetchedAt: snapshot?.fetchedAt ?? null,
           stale: snapshot?.stale ?? false,
-          error: snapshot?.error ?? null,
+          error: snapshot?.error ?? refreshError,
         };
         const query = args as CatalogQueryInput & { refresh?: boolean };
         if (query.context_wrecker === true) {
@@ -87,38 +89,6 @@ export function settingsOperations(factory: Factory, snippets: SnippetsService, 
           return { models, total, truncated, ...meta };
         }
         return { index: buildCatalogFacetIndex(all), ...meta };
-      },
-    }),
-    operation({
-      name: "prompt_read",
-      access: "read",
-      description: "Read your own SYSTEM_PROMPT.md body. Pass include: [\"base\"] and/or [\"rendered\"] for the install base or the full composed prompt.",
-      args: { include: opt(arr(oneOf(["base", "rendered"] as const))) },
-      run: async (args, task) => {
-        const agent = task ? (await conversationOwner(task.api.conversationId, task.api, factory.effective.settings, task.context))?.agent : undefined;
-        if (task && !agent) throw new Error("prompt tools work only in Lead's or a member's own conversation");
-        const promptFile = agentPromptFile(agent, factory.effective.store, factory.paths.promptFile);
-        const text = existsSync(promptFile) ? readFileSync(promptFile, "utf8") : "";
-        const want = new Set(args.include ?? []);
-        const result: { text: string; base?: string; rendered?: string } = { text };
-        if (want.has("base")) result.base = workspaceBase(factory.paths.workspace);
-        if (want.has("rendered")) {
-          result.rendered = composePrompt(result.base ?? workspaceBase(factory.paths.workspace), factory.effective, promptFile, snippets, factory.paths.workspace, agent);
-        }
-        return result;
-      },
-    }),
-    operation({
-      name: "prompt_write",
-      description: "Replace your own SYSTEM_PROMPT.md. The next request uses the new text.",
-      args: { text: str() },
-      run: async (args, task) => {
-        if (args.text.trim() === "") throw new Error("prompt text is empty");
-        const agent = task ? await conversationAgent(task.api.conversationId, task.api, factory.effective.settings, task.context) : undefined;
-        if (task && !agent) throw new Error("prompt tools work only in Lead's or a member's own conversation");
-        const promptFile = agentPromptFile(agent, factory.effective.store, factory.paths.promptFile);
-        atomicWrite(promptFile, args.text);
-        return { ok: true };
       },
     }),
   ];

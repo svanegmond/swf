@@ -66,8 +66,30 @@ export async function useGoogle(host, upstreamId) {
     if (response.status === 403) throw new Error("This egressor is not granted that capability on the router.");
     if (response.status === 503) throw new Error("Google login is unavailable on the router.");
     if (!response.ok) {
-      const body = await response.json().catch(() => ({}));
-      throw new Error(`Google answered ${response.status}: ${body?.error?.message ?? "no detail"}`);
+      let text = "";
+      let readError = "";
+      try {
+        text = await response.text();
+      } catch (error) {
+        readError = error instanceof Error ? error.message : String(error);
+      }
+      let detail;
+      if (text) {
+        try {
+          const parsed = JSON.parse(text);
+          if (typeof parsed?.error?.message === "string" && parsed.error.message.trim()) {
+            detail = parsed.error.message.trim();
+          }
+        } catch {
+          // non-JSON response body; fall back to bounded text snippet below
+        }
+      }
+      if (!detail) {
+        const collapsed = text.replace(/\s+/g, " ").trim();
+        const snippet = collapsed.length > 200 ? `${collapsed.slice(0, 200)}…` : collapsed;
+        detail = snippet || (readError ? `body unreadable: ${readError}` : "no detail");
+      }
+      throw new Error(`Google answered ${response.status}: ${detail}`);
     }
     return response;
   }

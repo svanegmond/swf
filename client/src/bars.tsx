@@ -14,13 +14,13 @@ import { TeamChip } from "./TeamPicker.tsx";
 import { Icon } from "./ui.tsx";
 import { uiState, useUi } from "./uistate.ts";
 import { useUsage } from "./usage.ts";
+import type { UiConfig } from "../../shared/config-types.ts";
 import type { BarLane, BarPieceId } from "../../shared/ui-ids.ts";
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
 export type BarName = BarLane;
 
 export const DEFAULT_BARS: Record<BarName, BarPieceId[]> = {
-  global: ["team", "title", "nav", "agent-status", "cast", "spacer", "cost", "panels", "settings"],
+  global: ["team", "title", "nav", "agent-status", "cast", "spacer", "panels", "settings"],
   pages: ["pages-heading", "spacer", "mark-read", "new-folder", "new-page", "upload"],
   center: ["page-title", "spacer", "unselect", "edit", "delete"],
   agent: ["agent-roots-toggle", "new-session", "agent-heading", "context", "compact-or-stop"],
@@ -88,15 +88,15 @@ export const PIECES: Record<BarPieceId, { label: string; render: (ctx: PieceCont
   "compact-or-stop": { label: "Compact or stop", render: ({ hotkeys }) => <CompactOrStop hotkeys={hotkeys} /> },
 };
 
-export type PieceContext = { ui: any; hotkeys: Record<string, string> | undefined };
+export type PieceContext = { ui: UiConfig | undefined; hotkeys: Partial<Record<string, string>> | undefined };
 
 export function useBars(): Record<BarName, BarPieceId[]> {
-  const ui = useConfig<any>("ui");
+  const ui = useConfig("ui");
   return { ...DEFAULT_BARS, ...(ui?.bars ?? {}) };
 }
 
 export function Bar({ name, className }: { name: BarName; className?: string }) {
-  const ui = useConfig<any>("ui");
+  const ui = useConfig("ui");
   const bars = useBars();
   const ctx: PieceContext = { ui, hotkeys: ui?.hotkeys };
   return (
@@ -137,7 +137,9 @@ function AgentHeading() {
 function AgentStatus() {
   const app = useApp();
   const { state } = useRun();
+  const { cost } = useUsage();
   const tone = state === "idle" ? undefined : state === "offline" || state === "stopped" ? "danger" : "accent";
+  const label = state === "offline" ? (app.everConnected ? "reconnecting…" : "connecting…") : state;
   return (
     <button
       className="chip"
@@ -147,7 +149,7 @@ function AgentStatus() {
       onClick={() => store.select({ kind: "view", id: "pulse" })}
     >
       <span className="dot-live" />
-      {state === "offline" ? (app.everConnected ? "reconnecting…" : "connecting…") : state}
+      {cost === undefined ? label : `${label} · $${cost.toFixed(cost < 1 ? 3 : 2)}`}
     </button>
   );
 }
@@ -190,7 +192,7 @@ function MiniContext() {
   );
 }
 
-function PanelToggle({ name, hotkeys }: { name: "lists" | "focus" | "agent"; hotkeys: Record<string, string> | undefined }) {
+function PanelToggle({ name, hotkeys }: { name: "lists" | "focus" | "agent"; hotkeys: Partial<Record<string, string>> | undefined }) {
   const ui = useUi();
   const narrow = useNarrow();
   const id = name === "lists" ? "panel-list" : name === "focus" ? "panel-page" : "panel-agent";
@@ -323,7 +325,7 @@ function DeleteButton() {
   );
 }
 
-function NewSessionButton({ hotkeys }: { hotkeys: Record<string, string> | undefined }) {
+function NewSessionButton({ hotkeys }: { hotkeys: Partial<Record<string, string>> | undefined }) {
   const combo = showCombo(comboFor("agent-new", hotkeys)).join("");
   return (
     <button
@@ -338,7 +340,7 @@ function NewSessionButton({ hotkeys }: { hotkeys: Record<string, string> | undef
   );
 }
 
-function CompactButton({ hotkeys }: { hotkeys: Record<string, string> | undefined }) {
+function CompactButton({ hotkeys }: { hotkeys: Partial<Record<string, string>> | undefined }) {
   const { conversationId, compacting } = useRun();
   const combo = showCombo(comboFor("agent-compact", hotkeys)).join("");
   return (
@@ -387,7 +389,7 @@ function AgentRootsToggle() {
   );
 }
 
-function CompactOrStop({ hotkeys }: { hotkeys: Record<string, string> | undefined }) {
+function CompactOrStop({ hotkeys }: { hotkeys: Partial<Record<string, string>> | undefined }) {
   const run = useRun();
   if (run.busy) return <StopButton />;
   return <CompactButton hotkeys={hotkeys} />;
