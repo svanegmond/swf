@@ -4,7 +4,7 @@ import { useModelSettings } from "./model/model-settings.ts";
 import { store, useApp, useTopic } from "./store.ts";
 import { conversationRun } from "./run-state.ts";
 import { useBranchTree } from "./conversation-nav.ts";
-import { liveLine, modelLabel, runningHelpers, useTeam, waitingCount, waitingOn, type Agent, type TaskLike } from "./team.ts";
+import { liveLine, modelLabel, runningHelpers, useTeam, waitingOn, type Agent, type TaskLike } from "./team.ts";
 import { useTeamState } from "./rooms.ts";
 import { Kbd } from "./ui.tsx";
 import { uiState, useUi } from "./uistate.ts";
@@ -25,7 +25,9 @@ export function TeamChip() {
   const { rooms } = useTeamState();
   const anchor = useRef<HTMLButtonElement>(null);
   if (agents.length < 2) return null;
-  const waiting = waitingCount(waitingOn(agents, rooms, app));
+  const waitingByAgent = waitingOn(agents, rooms);
+  const decisions = Object.values(waitingByAgent).reduce((sum, each) => sum + each.decisions, 0);
+  const stopped = Object.values(waitingByAgent).reduce((sum, each) => sum + each.stopped, 0);
   return (
     <>
       <button
@@ -44,9 +46,14 @@ export function TeamChip() {
           .map((agent) => (
             <span key={agent.handle} className="team-dot" data-agent-dot={agent.handle} data-running={conversationRun(app, agent.conv ?? -1).busy || undefined} style={{ color: agent.accent }} />
           ))}
-        {waiting > 0 && (
-          <span className="team-badge" data-waiting={waiting} title="Open decisions and stopped chains">
-            !{waiting}
+        {decisions > 0 && (
+          <span className="team-badge" data-waiting={decisions} title="Open decisions">
+            !{decisions}
+          </span>
+        )}
+        {decisions === 0 && stopped > 0 && (
+          <span className="team-badge muted" data-stopped={stopped} title="Stopped chains (hop limit)">
+            paused
           </span>
         )}
       </button>
@@ -70,7 +77,7 @@ function TeamPicker({ anchor }: { anchor: HTMLElement }) {
   const { agents, selected } = useTeam();
   const helpers = runningHelpers(useTasks(), agents, useBranchTree()?.roots ?? []);
   const { status, rooms } = useTeamState();
-  const waiting = waitingOn(agents, rooms, app);
+  const waiting = waitingOn(agents, rooms);
   const [cursor, setCursor] = useState(agents.indexOf(selected));
   const close = () => uiState.set({ teamOpen: false });
   const pick = (agent: Agent | undefined) => {

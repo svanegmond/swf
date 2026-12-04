@@ -15,12 +15,12 @@ export const OPERATION_NAMES = [
   // subagent
   "background_send", "background_spawn", "background_status", "background_stop", "subagent_run",
   // cron
-  "cron_history", "cron_run", "cron_status",
+  "cron_delete", "cron_history", "cron_run", "cron_set", "cron_status",
   // pages
   "pages_create", "pages_delete", "pages_list", "pages_mkdir", "pages_read", "pages_update",
   // team
   "room_close", "room_list", "room_read", "room_rename", "team_agents", "team_answer", "team_ask", "team_members",
-  "team_send", "team_state", "team_status",
+  "team_reset", "team_send", "team_state", "team_status",
 ] as const;
 
 export type OperationName = (typeof OPERATION_NAMES)[number];

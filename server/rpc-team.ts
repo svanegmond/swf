@@ -1,5 +1,6 @@
 import { arr, int, oneOf, opt, str } from "@earendil-works/pi-schema";
-import { HOP_LIMIT, parseMentions, STATUS_STATES } from "../shared/team.ts";
+import { InboxDoc, LiveDoc, ROOT_CONVERSATION_ID, type ConversationId } from "@earendil-works/pi-durable";
+import { parseMentions, STATUS_STATES } from "../shared/team.ts";
 import type { Factory } from "./factory.ts";
 import { context } from "./factory.ts";
 import { operation, type AgentTask, type Operation } from "./operations.ts";
@@ -52,7 +53,7 @@ export function teamOperations(factory: Factory): Operation[] {
     }),
     operation({
       name: "team_send",
-      description: "Post to an open room or open one with title and participants. Lead is in a new room only when named. @names in text are mentions. On a delivery, room and replyTo default to the waking post. Plain assistant text is never posted.",
+      description: "Post to an open room or open one with title and participants (handles; author joins automatically, Lead joins others' rooms only when named). @names in text are mentions and must be participants. On a delivery, room and replyTo default to the waking post (omit replyTo when opening a room). Plain assistant text is never posted.",
       args: { room: opt(str()), title: opt(str()), participants: opt(arr(str())), mentions: opt(arr(str())), replyTo: opt(str()), text: str() },
       run: async (args, task) => {
         const { api, context } = access(task);
@@ -64,7 +65,7 @@ export function teamOperations(factory: Factory): Operation[] {
         const room = args.room ?? (!opening ? run.delivery?.room : undefined);
         const replyTo = args.replyTo ?? (room !== undefined && room === run.delivery?.room ? run.delivery.post : undefined);
         const sent = await rooms.send(api, context, author, { ...args, room, replyTo, mentions, hop: run.hop });
-        const stopped = sent.post.hop >= HOP_LIMIT ? ` This chain reached ${HOP_LIMIT} hops, so the post wakes nobody until the operator posts in the room.` : "";
+        const stopped = sent.post.stopped ? ` Circuit breaker paused wakes: ${sent.post.stopped}. Operator post in the room resumes.` : "";
         return { ...sent, message: `${sent.opened ? "Opened" : "Posted in"} room ${sent.room} as post ${sent.post.id}.${stopped}` };
       },
     }),
@@ -93,7 +94,7 @@ export function teamOperations(factory: Factory): Operation[] {
       },
     }),
     operation({
-      name: "team_ask", description: "Put a decision to the operator in a room, with two to five choices.",
+      name: "team_ask", description: "Put a decision to the operator in a room (room is required; does not default from a delivery), with two to five choices.",
       args: { room: str(), question: str(), choices: arr(str(), { minItems: 2, maxItems: 5 }) },
       run: async (args, task) => {
         if (!task) throw new Error("team_ask runs only as an agent's tool call");
@@ -102,7 +103,7 @@ export function teamOperations(factory: Factory): Operation[] {
       },
     }),
     operation({
-      name: "team_answer", description: "Answer a decision in a room as the operator.", args: { room: str(), post: str(), text: str() },
+      name: "team_answer", description: "Answer a decision in a room as the operator (operator/UI only; agents cannot call this).", args: { room: str(), post: str(), text: str() },
       run: async (args, task) => {
         if (task) throw new Error("team_answer is for the operator");
         return rooms.answer(harness, context, args.room, args.post, args.text);
@@ -114,6 +115,55 @@ export function teamOperations(factory: Factory): Operation[] {
         if (!task) throw new Error("team_status runs only as an agent's tool call");
         await rooms.setStatus(task.api, task.context, await writerCaller("team_status", task), args);
         return "Status set.";
+      },
+    }),
+    operation({
+      name: "team_reset",
+      description:
+        "Reset an agent's conversation context (Lead only, or operator). Use this instead of session_new to reset a team member or to reset Lead into idle. Peer resets require the target to be idle with queue 0. For Lead self-reset, pass `next` to continue immediately in the fresh context, or omit `next` to stay idle until woken.",
+      args: {
+        handle: str({ description: "Agent handle to reset (`lead` or a team member handle)." }),
+        next: opt(str({ description: "Optional handoff prompt for the fresh context." })),
+      },
+      run: async (args, task) => {
+        const caller = task ? await writerCaller("team_reset", task) : "operator";
+        if (caller !== "lead" && caller !== "operator") {
+          throw new Error("only Lead (or the operator) may call team_reset");
+        }
+        await factory.settings.apply();
+        const agents = roster(rooms.effective.settings);
+        const targetHandle = args.handle.trim().toLowerCase();
+        const agentInfo = agents.find((a) => a.handle === targetHandle);
+        if (!agentInfo) {
+          throw new Error(`not on the team: ${args.handle}; handles are ${agents.map((a) => a.handle).join(", ")}`);
+        }
+        const index = (await harness.snapshot(TeamAgents, context)) ?? {};
+        const targetConv: ConversationId | undefined = targetHandle === "lead" ? ROOT_CONVERSATION_ID : index[targetHandle];
+        if (targetConv === undefined) throw new Error(`no conversation for ${targetHandle}`);
+        const handoff = args.next?.trim() || undefined;
+
+        if (task && caller === targetHandle) {
+          if (handoff !== undefined) {
+            task.control({ handoff });
+            return `Resetting ${agentInfo.name} (${targetHandle}) with handoff.`;
+          }
+          await factory.root.reset(undefined, context);
+          return `Reset ${agentInfo.name} (${targetHandle}); staying idle until woken.`;
+        }
+
+        const live = await harness.snapshot(LiveDoc, targetConv, context);
+        const queued = (await harness.snapshot(InboxDoc, targetConv, context))?.items.length ?? 0;
+        if (caller !== "operator" && (live?.run !== undefined || queued > 0)) {
+          throw new Error(
+            `cannot reset ${targetHandle}: ${live?.run ? "currently working" : "idle"} with ${queued} queued item(s); wait until idle with queue 0`,
+          );
+        }
+        const target = targetConv === factory.root.id ? factory.root : await harness.conversation(targetConv, context);
+        if (!target) throw new Error(`no conversation ${targetConv}`);
+        await target.reset(handoff, context);
+        return handoff !== undefined
+          ? `Reset ${agentInfo.name} (${targetHandle}) with handoff.`
+          : `Reset ${agentInfo.name} (${targetHandle}).`;
       },
     }),
   ];

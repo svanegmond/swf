@@ -5,7 +5,7 @@ import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-code
 import type { ModelRef } from "@earendil-works/pi-durable";
 import type { EnabledProvider } from "../shared/protocol.ts";
 import { CATALOG_TTL_MS, type OpenRouterCatalog } from "./openrouter-catalog.ts";
-import { buildCursorProvider, CURSOR_PROVIDER_ID } from "./cursor-provider.ts";
+
 import { buildOpenCodeGoProvider, OPENCODE_GO_DIRECT_BASE_URL } from "./opencode-go.ts";
 import { type LiveOpenRouterDeps, registerOpenRouter } from "./openrouter-live.ts";
 
@@ -181,7 +181,7 @@ export function parseGrantedRoutes(body: unknown): Map<EgressRouteId, string> {
 /** The router cannot serve right now: unreachable, timing out, erroring, or answering nonsense. Boot continues without it. */
 export class EgressRouterUnavailable extends Error {}
 
-/** The router answered 401 or 403: it is up and rejects this key. A configuration error, fatal at boot. */
+/** The router answered 401, 403, or 407: it is up and rejects this key. A configuration error, fatal at boot. */
 export class EgressRouterRefused extends Error {}
 
 /** Routes the router grants this egressor. Throws EgressRouterUnavailable or EgressRouterRefused, naming what to fix. */
@@ -196,7 +196,7 @@ export async function discoverEgressRoutes(
       headers: { authorization: `Bearer ${mode.key}` },
       signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
     });
-    if (response.status === 401 || response.status === 403) {
+    if (response.status === 401 || response.status === 403 || response.status === 407) {
       throw new EgressRouterRefused(
         `Egress router at ${where} refused SWF_EGRESS_KEY (HTTP ${response.status}). Fix SWF_EGRESS_KEY, or set ${INFERENCE_KEY} to use a provider key directly.`,
       );
@@ -400,12 +400,7 @@ export async function createFactoryModels(
       }
     }
 
-    if (loggedIn(CURSOR_PROVIDER_ID)) {
-      models.setProvider(buildCursorProvider() as never);
-      mounted.push({ provider: CURSOR_PROVIDER_ID, source: "login" });
-    } else {
-      models.deleteProvider(CURSOR_PROVIDER_ID);
-    }
+
 
     enabled.splice(0, enabled.length, ...mounted);
 
@@ -416,12 +411,7 @@ export async function createFactoryModels(
       if (failure && !boot) console.warn(`[models] opencode-go model refresh failed after a grant change (${failure instanceof Error ? failure.message : "refresh failed"}); keeping the previous list`);
     }
 
-    if (mounted.some((entry) => entry.provider === CURSOR_PROVIDER_ID)) {
-      const { errors } = await models.refresh({ providers: [CURSOR_PROVIDER_ID], force: true, allowNetwork: true });
-      const failure = errors.get(CURSOR_PROVIDER_ID);
-      if (failure && boot) console.warn(`[models] cursor model refresh failed at boot (${failure instanceof Error ? failure.message : "refresh failed"}); no Cursor models until the next refresh`);
-      if (failure && !boot) console.warn(`[models] cursor model refresh failed after a grant change (${failure instanceof Error ? failure.message : "refresh failed"}); keeping the previous list`);
-    }
+
 
     if (openRouterChanged && catalogCell.current) {
       try {
@@ -511,12 +501,14 @@ export function scheduleEgressGrantRefresh(
   };
 }
 
+/** Default OpenRouter model slug seeded for a fresh factory. */
+export const DEFAULT_OPENROUTER_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free";
+
 /** Model a fresh factory seeds as active, per provider; each id is in that provider's pi-ai registry. */
 const PROVIDER_DEFAULT_MODEL: Record<string, string> = {
-  openrouter: "nvidia/nemotron-3-ultra-550b-a55b:free",
+  openrouter: DEFAULT_OPENROUTER_MODEL,
   "openai-codex": "gpt-6.1-terra",
   anthropic: "claude-sonnet-5-5",
-  cursor: "composer-2.5",
 };
 
 /** Active ref for a fresh factory: the default of the first enabled provider that has one, so the first turn can run. */
@@ -528,7 +520,7 @@ export function defaultActiveRef(enabled: readonly EnabledProvider[]): string | 
 export function requireConfiguredProviders(enabled: readonly EnabledProvider[]): void {
   if (enabled.length > 0) return;
   throw new Error(
-    "No model provider configured: set SWF_EGRESS_URL and SWF_EGRESS_KEY (router), store an OAuth login in Pi's auth.json (Codex: `npm run login`; Cursor: `npm run login -- cursor`), or set SWF_INFERENCE_API_KEY (a provider key used directly, SWF_INFERENCE_PROVIDER names the provider; default openrouter).",
+    "No model provider configured: set SWF_EGRESS_URL and SWF_EGRESS_KEY (router), store an OAuth login in Pi's auth.json (Codex: `npm run login`), or set SWF_INFERENCE_API_KEY (a provider key used directly, SWF_INFERENCE_PROVIDER names the provider; default openrouter).",
   );
 }
 

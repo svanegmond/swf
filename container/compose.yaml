@@ -1,11 +1,10 @@
-name: ${SWF_CONTAINER_PROJECT:-swf-dev}
+name: ${SWF_CONTAINER_PROJECT:-swf-browser}
 services:
   dev:
     build: .
-    image: swf-dev:local
+    image: swf-browser:local
     init: true
     read_only: true
-    # Cap RSS+swap so Chromium cannot crowd a 24 GiB host that already runs media and Forgejo runners.
     mem_limit: 1536m
     memswap_limit: 1536m
     working_dir: /workspace

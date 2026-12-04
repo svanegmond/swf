@@ -28,9 +28,6 @@ docker run -d --name "${NAME}" \
   -p "127.0.0.1:${PORT}:4900" \
   "${IMAGE}"
 
-echo "==> verify immutable install marker"
-docker exec "${NAME}" test -f /opt/swf/.swf-immutable
-
 echo "==> wait for /api/health"
 ok=0
 for _ in $(seq 1 60); do

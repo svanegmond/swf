@@ -1,3 +1,4 @@
+import type { ToolSlot } from "@earendil-works/pi-durable";
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Markdown } from "../markdown.tsx";
 import { useChipPlacements, useOwningRoot } from "../conversation-nav.ts";
@@ -52,9 +53,9 @@ function ThinkingBlock({ text }: { text: string }) {
   );
 }
 
-function ToolCall({ call, result, slot, nested }: { call: Block; result?: EntryRecord; slot?: any; nested: boolean }) {
+function ToolCall({ call, result, slot, nested }: { call: Block; result?: EntryRecord; slot?: ToolSlot; nested: boolean }) {
   const disclosureState = useContext(DisclosureStateContext);
-  const disclosureKey = `${disclosureState?.conv ?? 0}:call:${call.id}`;
+  const disclosureKey = `${disclosureState?.conv ?? 0}:call:${call.id ?? ""}`;
   const [open, setOpen] = useState(disclosureState?.values.get(disclosureKey) ?? false);
   const toggle = () => {
     const next = !open;
@@ -70,7 +71,7 @@ function ToolCall({ call, result, slot, nested }: { call: Block; result?: EntryR
   const isError = toolFailed(result, slot);
   const input = toolPrimaryText(call.arguments);
   const extraArgs = toolExtraArgs(call.arguments);
-  const details = slot?.details ?? message?.details;
+  const details = (slot?.details ?? message?.details) as { conversationId?: number; name?: string } | undefined;
   const child: number | undefined = details?.conversationId;
   const showBody = open;
   const showOutput = showBody && output !== "" && child === undefined;
@@ -110,15 +111,19 @@ function ToolCall({ call, result, slot, nested }: { call: Block; result?: EntryR
   );
 }
 
-function ToolGroup({ calls, results, live, nested }: { calls: Block[]; results: Map<string, EntryRecord>; live: Map<string, any>; nested: boolean }) {
-  const running = calls.some((call) => !results.get(call.id) && live.has(call.id));
+function ToolGroup({ calls, results, live, nested }: { calls: Block[]; results: Map<string, EntryRecord>; live: Map<string, ToolSlot>; nested: boolean }) {
+  const running = calls.some((call) => {
+    const id = call.id ?? "";
+    return !results.get(id) && live.has(id);
+  });
   let ok = 0;
   let bad = 0;
   for (const call of calls) {
-    const result = results.get(call.id);
-    if (!result && live.has(call.id)) continue;
+    const id = call.id ?? "";
+    const result = results.get(id);
+    if (!result && live.has(id)) continue;
     if (!result) continue;
-    if (toolFailed(result, live.get(call.id))) bad += 1;
+    if (toolFailed(result, live.get(id))) bad += 1;
     else ok += 1;
   }
   const failed = bad > 0;
@@ -126,14 +131,14 @@ function ToolGroup({ calls, results, live, nested }: { calls: Block[]; results: 
   const groupKey = `${disclosureState?.conv ?? 0}:group:${calls[0]?.id ?? "empty"}`;
   const [userOpen, setUserOpen] = useState<boolean | null>(() => disclosureState?.values.get(groupKey) ?? null);
   const shown = toolGroupShown(userOpen);
-  const total = calls.reduce((sum, call) => sum + (results.get(call.id)?.model?.[0]?.durationMs ?? 0), 0);
+  const total = calls.reduce((sum, call) => sum + (results.get(call.id ?? "")?.model?.[0]?.durationMs ?? 0), 0);
   const names = [...new Set(calls.map((call) => call.name))];
   const time = !running && total > 0 ? ` · ${(total / 1000).toFixed(1)}s` : "";
   const marks = !running && !shown ? toolOutcomeMarks(ok, bad) : "";
   const namesBit = `${running ? "working · " : ""}${names.join(" · ")}${time}`;
   const groupExit = formatExitDiag(
-    calls.map((call) => primaryExitDiag(results.get(call.id), live.get(call.id))).find((d) => d?.severity === "error")
-      ?? calls.map((call) => primaryExitDiag(results.get(call.id), live.get(call.id))).find((d) => d !== undefined),
+    calls.map((call) => primaryExitDiag(results.get(call.id ?? ""), live.get(call.id ?? ""))).find((d) => d?.severity === "error")
+      ?? calls.map((call) => primaryExitDiag(results.get(call.id ?? ""), live.get(call.id ?? ""))).find((d) => d !== undefined),
   );
   return (
     <Disclose
@@ -164,31 +169,34 @@ function ToolGroup({ calls, results, live, nested }: { calls: Block[]; results: 
       }
       className={`toolgroup${running ? " running" : ""}${failed ? " error" : ""}`}
     >
-      {calls.map((call) => (
-        <ToolCall key={call.id} call={call} result={results.get(call.id)} slot={live.get(call.id)} nested={nested} />
-      ))}
+      {calls.map((call) => {
+        const id = call.id ?? "";
+        return <ToolCall key={id} call={call} result={results.get(id)} slot={live.get(id)} nested={nested} />;
+      })}
     </Disclose>
   );
 }
 
-export function AssistantBlocks({ blocks, results, live, nested }: { blocks: Block[]; results: Map<string, EntryRecord>; live: Map<string, any>; nested: boolean }) {
+export function AssistantBlocks({ blocks, results, live, nested }: { blocks: Block[]; results: Map<string, EntryRecord>; live: Map<string, ToolSlot>; nested: boolean }) {
   const out: React.ReactNode[] = [];
   let run: Block[] = [];
   const flush = () => {
     const [first] = run;
-    if (first !== undefined)
+    if (first !== undefined) {
+      const id = first.id ?? "";
       out.push(
         run.length === 1
-          ? <ToolCall key={`c-${first.id}`} call={first} result={results.get(first.id)} slot={live.get(first.id)} nested={nested} />
-          : <ToolGroup key={`g-${first.id}`} calls={run} results={results} live={live} nested={nested} />,
+          ? <ToolCall key={`c-${id}`} call={first} result={results.get(id)} slot={live.get(id)} nested={nested} />
+          : <ToolGroup key={`g-${id}`} calls={run} results={results} live={live} nested={nested} />,
       );
+    }
     run = [];
   };
   // Thinking must not split tool groups: merge thinkings and keep tools contiguous.
   consolidateAssistantBlocks(blocks).forEach((block, index) => {
     if (block.type === "toolCall") return void run.push(block);
     flush();
-    if (block.type === "text" && String(block.text ?? "").trim()) out.push(<Markdown key={index} source={block.text} />);
+    if (block.type === "text" && String(block.text ?? "").trim()) out.push(<Markdown key={index} source={String(block.text ?? "")} />);
     else if (block.type === "thinking" && String(block.thinking ?? "").trim())
       out.push(<ThinkingBlock key={index} text={String(block.thinking)} />);
   });
@@ -214,7 +222,7 @@ export function Transcript({ conv, nested = false, editable = false }: { conv: n
   const { items } = useConv(conv);
   const chipsByEntry = useChipPlacements(conv);
   const owning = useOwningRoot(conv);
-  const showSkips = useConfig<any>("ui")?.showCronRuns === true;
+  const showSkips = useConfig("ui")?.showCronRuns === true;
   const { live } = useRun(conv);
   const speaker = memberOf(useTeam().agents, owning?.conversationId ?? conv);
   const bottom = useRef<HTMLDivElement>(null);
@@ -230,7 +238,7 @@ export function Transcript({ conv, nested = false, editable = false }: { conv: n
       if (item.kind !== "entry") continue;
       const entry = item.entry as unknown as EntryRecord;
       const message = entry.model?.[0];
-      if (entry.kind === "pi.tool-result" && message?.role === "toolResult") results.set(message.toolCallId, entry);
+      if (entry.kind === "pi.tool-result" && message?.role === "toolResult" && typeof message.toolCallId === "string") results.set(message.toolCallId, entry);
       if (TURN_START_KINDS.has(entry.kind)) {
         lastModel = undefined;
         continue;
@@ -241,7 +249,7 @@ export function Transcript({ conv, nested = false, editable = false }: { conv: n
       showWho.set(entry.id, failed || lastModel !== model);
       lastModel = model;
     }
-    const liveSlots = new Map<string, any>();
+    const liveSlots = new Map<string, ToolSlot>();
     for (const slot of live?.tools ?? []) liveSlots.set(slot.callId, slot);
     const rows = coalesceTranscriptItems(items as never, showWho);
     return { results, liveSlots, showWho, lastModel, rows };

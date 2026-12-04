@@ -1,4 +1,4 @@
-import { addressees, HOP_LIMIT, openDecisions, POST_ENTRY, type PostData, type RoomRecord, type TeamState } from "../../shared/team.ts";
+import { POST_ENTRY, stopsChain, type PostData, type RoomRecord, type TeamState } from "../../shared/team.ts";
 import { store, useTopic, type ConvState } from "./store.ts";
 import { uiState } from "./uistate.ts";
 
@@ -22,22 +22,18 @@ export function postsOf(conv: ConvState | undefined): PostData[] {
   });
 }
 
-/** A post at the hop limit addressed to an agent: it woke nobody, so its chain stopped there. */
-export function stopsChain(post: PostData, posts: readonly PostData[]): boolean {
-  return post.hop >= HOP_LIMIT && addressees(post, posts).some((handle) => handle !== "operator" && handle !== post.author);
-}
+export { stopsChain };
 
 /** Chains stopped in an open room since the operator last posted there. */
-export function stoppedChains(room: RoomRecord, posts: readonly PostData[]): PostData[] {
-  if (!room.open) return [];
-  return posts.slice(posts.findLastIndex((post) => post.author === "operator") + 1).filter((post) => stopsChain(post, posts));
+export function stoppedChains(room: RoomRecord): PostData[] {
+  return room.open ? (room.activity?.stopped ?? []) : [];
 }
 
 export type RoomFilter = "all" | "open" | "closed" | "waiting";
 
 /** Open decisions in open rooms; a closed room takes no answers. */
-export function waitingDecisions(room: RoomRecord, posts: readonly PostData[]): PostData[] {
-  return room.open ? openDecisions(posts) : [];
+export function waitingDecisions(room: RoomRecord): PostData[] {
+  return room.open ? (room.activity?.decisions ?? []) : [];
 }
 
 const FILTERS: Record<RoomFilter, (room: RoomRecord, waiting: boolean) => boolean> = {

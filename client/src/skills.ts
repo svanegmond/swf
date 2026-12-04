@@ -14,7 +14,7 @@ export function filterSkills(skills: readonly SkillRow[], query: string): SkillR
 
 /** The skills library, as `skills_list` returns it; read again when `skillsDir` changes. */
 export function useSkills(): SkillRow[] {
-  const dir = useConfig<{ skillsDir?: string }>("settings")?.skillsDir;
+  const dir = useConfig("settings")?.skillsDir;
   const [skills, setSkills] = useState<SkillRow[]>([]);
   useEffect(() => {
     let live = true;

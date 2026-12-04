@@ -1,6 +1,5 @@
-# Factory image for the personal (and any init-mode) container. Side-box image stays under container/.
 # Build: docker build -t swf:local .
-# Smoke:  npm run image:smoke
+# Smoke: npm run image:smoke
 
 FROM node:22-bookworm-slim AS build
 WORKDIR /build
@@ -28,10 +27,7 @@ COPY --from=build --chown=root:root /build/client/dist ./client/dist
 COPY --from=build --chown=root:root /build/integrations ./integrations
 COPY --from=build --chown=root:root /build/harness_engineering ./harness_engineering
 COPY --from=build --chown=root:root /build/templates ./templates
-COPY --from=build --chown=root:root /build/docs/repo-orient ./docs/repo-orient
-COPY --from=build --chown=root:root /build/test/fixtures/operations ./test/fixtures/operations
 COPY --from=build --chown=root:root /build/scripts/factory-entrypoint.mjs ./scripts/factory-entrypoint.mjs
-RUN touch .swf-immutable
 USER swf
 ENV SWF_ROOT=/data \
     PORT=4900 \

@@ -3,7 +3,6 @@ import { useBranchTree } from "../../conversation-nav.ts";
 import { Markdown } from "../../markdown.tsx";
 import { store } from "../../store.ts";
 import { Icon } from "../../ui.tsx";
-import { ChildWorkRow } from "../child-work-row.tsx";
 import { registerEntryKind } from "../entry-kinds.tsx";
 import { textOf } from "../render-shared.tsx";
 
@@ -21,6 +20,10 @@ function BranchSendCard({ id, branch, content }: { id: number; branch: number; c
   );
 }
 
+function textField(value: unknown): string {
+  return typeof value === "string" ? value : value == null ? "" : String(value);
+}
+
 export function registerSwfEntryKinds(): void {
   registerEntryKind(BRANCH_SEND_KIND, ({ entry }) => {
     const branch = entry.data?.branch;
@@ -31,17 +34,26 @@ export function registerSwfEntryKinds(): void {
     const message = entry.model?.[0];
     return (
       <div className="msg user cron" data-entry={entry.id} data-cron-run={entry.data?.requestId}>
-        <div className="who"><Icon name="cron" size={12} /> cron · {entry.data?.job}</div>
+        <div className="who"><Icon name="cron" size={12} /> cron · {textField(entry.data?.job)}</div>
         <div className="bubble"><Markdown source={textOf(message?.content)} /></div>
       </div>
     );
   });
-  registerEntryKind("swf.cron-result", ({ entry }) => {
+  registerEntryKind("swf.cron-report", ({ entry }) => {
+    const job = entry.data?.job;
+    const message = entry.data?.message;
     const conversationId = entry.data?.conversationId as number | undefined;
-    if (conversationId === undefined) return null;
+    if (typeof job !== "string" || typeof message !== "string") return null;
     return (
-      <div className="msg cron-result" data-entry={entry.id} data-cron-result={entry.data?.job}>
-        <ChildWorkRow label={`cron · ${entry.data?.job}`} conversationId={conversationId} />
+      <div className="msg user cron" data-entry={entry.id} data-cron-report={job}>
+        <div className="who"><Icon name="cron" size={12} /> cron · {job}</div>
+        {conversationId !== undefined && (
+          <div className="row wrap small">
+            <span className="grow" />
+            <button type="button" className="btn sm ghost" onClick={() => store.setActive(conversationId)}>Open</button>
+          </div>
+        )}
+        <div className="bubble"><Markdown source={message} /></div>
       </div>
     );
   });
@@ -49,7 +61,7 @@ export function registerSwfEntryKinds(): void {
     const message = entry.model?.[0];
     return (
       <div className="msg user cron" data-entry={entry.id} data-alert={entry.data?.alertname}>
-        <div className="who"><Icon name="warn" size={12} /> alert · {entry.data?.alertname}{entry.data?.severity ? ` · ${entry.data.severity}` : ""}</div>
+        <div className="who"><Icon name="warn" size={12} /> alert · {textField(entry.data?.alertname)}{entry.data?.severity ? ` · ${textField(entry.data.severity)}` : ""}</div>
         <div className="bubble"><Markdown source={textOf(message?.content)} /></div>
       </div>
     );
@@ -58,7 +70,7 @@ export function registerSwfEntryKinds(): void {
     const message = entry.model?.[0];
     return (
       <div className="msg user cron" data-entry={entry.id} data-agent-report={entry.data?.name}>
-        <div className="who"><Icon name="spark" size={12} /> subagent · {entry.data?.name}</div>
+        <div className="who"><Icon name="spark" size={12} /> subagent · {textField(entry.data?.name)}</div>
         <div className="bubble"><Markdown source={textOf(message?.content).replace(/^\[subagent [^\]]*\] ?/, "")} /></div>
       </div>
     );
@@ -73,15 +85,19 @@ export function registerSwfEntryKinds(): void {
     );
   });
   registerEntryKind("swf.interrupted", ({ entry }) => <div className="marker" data-entry={entry.id} data-interrupted>— stopped by you —</div>);
-  registerEntryKind("swf.alert-resolved", ({ entry }) => <div className="marker" data-entry={entry.id}>alert resolved: {entry.data?.alertname}</div>);
+  registerEntryKind("swf.alert-resolved", ({ entry }) => <div className="marker" data-entry={entry.id}>alert resolved: {textField(entry.data?.alertname)}</div>);
   registerEntryKind("swf.receipt", ({ entry }) => (
     <div className="marker" data-entry={entry.id} data-receipt={entry.data?.ok ? "ok" : "failed"}>
-      receipt {entry.data?.ok ? "posted" : `failed (${entry.data?.error})`}
+      receipt {entry.data?.ok ? "posted" : `failed (${textField(entry.data?.error)})`}
     </div>
   ));
-  registerEntryKind("swf.cron-skip", ({ entry }) => (
-    <div className="marker" data-entry={entry.id} data-cron-skip={entry.data?.job}>
-      cron · {entry.data?.job} skipped by its precondition{entry.data?.streak > 1 ? ` ×${entry.data.streak}` : ""}{entry.data?.detail ? ` — ${entry.data.detail}` : ""}
-    </div>
-  ));
+  registerEntryKind("swf.cron-skip", ({ entry }) => {
+    const streak = typeof entry.data?.streak === "number" ? entry.data.streak : 0;
+    const detail = textField(entry.data?.detail);
+    return (
+      <div className="marker" data-entry={entry.id} data-cron-skip={entry.data?.job}>
+        cron · {textField(entry.data?.job)} skipped by its precondition{streak > 1 ? ` ×${streak}` : ""}{detail ? ` — ${detail}` : ""}
+      </div>
+    );
+  });
 }

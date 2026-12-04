@@ -1,6 +1,6 @@
 import { MODEL_FIELD, type ConfigField, type ConfigFieldKind, type DomainDescription } from "../shared/config-fields.ts";
 import type { Domain } from "../shared/domains.ts";
-import { CronSchema, SettingsSchema, ThemeSchema, UiSchema } from "./config.ts";
+import { CronSchema, SettingsSchema, ThemeSchema, UiSchema } from "./config-schema.ts";
 
 type JsonSchema = Record<string, unknown>;
 

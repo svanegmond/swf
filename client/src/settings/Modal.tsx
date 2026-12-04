@@ -8,7 +8,6 @@ import { keepFocusInside, useRestoreFocus } from "./focus-trap.ts";
 import { SkillsSection } from "./skills-section.tsx";
 import { AgentSection, ChromeSection, ContextSection, CronSection, HarnessSection, ModelSection, PromptSection, TeamSection, ThemeSection } from "./sections.tsx";
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
 export const SECTIONS: { group: string; items: { id: SectionId; label: string; icon: string; color: string }[] }[] = [
   {
     group: "Agent",
@@ -50,7 +49,7 @@ const BODY: Record<SectionId, () => JSX.Element | null> = {
 
 export function SettingsModal() {
   const ui = useUi();
-  const config = useConfig<any>("ui");
+  const config = useConfig("ui");
   const { agents, selected } = useTeam();
   const Body = BODY[ui.section];
   const groups = SECTIONS.map((group) => ({ ...group, items: group.items.filter((item) => item.id !== "agent" || selected.member !== undefined) }));

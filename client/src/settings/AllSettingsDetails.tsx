@@ -184,7 +184,7 @@ function DomainBlock({
 }
 
 export function AllSettingsDetails({ run }: { run: RunRpc }) {
-  const docs = { settings: useConfig<unknown>("settings"), ui: useConfig<unknown>("ui") };
+  const docs = { settings: useConfig("settings"), ui: useConfig("ui") };
   const [described, setDescribed] = useState<DomainDescription[]>([]);
   useEffect(() => {
     const domains: AllSettingsDomain[] = ["settings", "ui"];

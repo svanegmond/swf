@@ -5,7 +5,7 @@ import { atomicWrite } from "./fsutil.ts";
 import { PathRoot } from "./path-root.ts";
 
 // node_modules is noise. .git is large and the file tree cannot usefully show it.
-const SKIP_LIST = new Set(["node_modules", ".git", ".beads", "_worktrees"]);
+const SKIP_LIST = new Set(["node_modules", ".git", "_worktrees"]);
 const TEXT_LIMIT = 2 * 1024 * 1024;
 const LIST_LIMIT = 2000;
 

@@ -5,6 +5,7 @@ import { CSS } from "@dnd-kit/utilities";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { allowedEfforts } from "../../../shared/catalog-filter.ts";
 import type { ConfigField } from "../../../shared/config-fields.ts";
+import type { Settings } from "../../../shared/config-types.ts";
 import { matchPreset, type ModelPreset, type ModelSettings } from "../../../shared/model-config.ts";
 import { freePresetSlug } from "../../../shared/preset-slug.ts";
 import { openBrowse } from "../model/browse-state.ts";
@@ -20,7 +21,6 @@ import { agentModel, useTeam, type Agent } from "../team.ts";
 import { Card, Icon, SectionHead } from "../ui.tsx";
 import { valueAtPath } from "./all-settings.ts";
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
 const setSetting = (key: string, value: unknown) => store.rpc("config_set", { domain: "settings", key, value });
 
 function useRun() {
@@ -145,7 +145,7 @@ function PresetList({ models, run }: { models: ModelSettings; run: (work: Promis
 }
 
 /** Harness extension model fields (`schema.model` / `schema.modelList`), picked through Browse models…. */
-function ExtensionModelFields({ settings, run }: { settings: any; run: (work: Promise<unknown>) => void }) {
+function ExtensionModelFields({ settings, run }: { settings: Settings; run: (work: Promise<unknown>) => void }) {
   const [fields, setFields] = useState<ConfigField[]>([]);
   const [enabled, setEnabled] = useState<Record<string, boolean>>({});
   useEffect(() => {
@@ -230,7 +230,7 @@ function MemberModelCard({ agent, models, run }: { agent: Agent; models: ModelSe
 }
 
 export function ModelSection() {
-  const settings = useConfig<any>("settings");
+  const settings = useConfig("settings");
   const models = useModelSettings();
   const { selected } = useTeam();
   const { error, run } = useRun();

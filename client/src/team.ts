@@ -1,11 +1,10 @@
 import { matchPreset, type ModelConfig, type ModelSettings } from "../../shared/model-config.ts";
 import type { RootNode } from "../../shared/branches.ts";
 import type { PostData, RoomRecord, StatusLine } from "../../shared/team.ts";
-import { postsOf, stoppedChains, waitingDecisions } from "./rooms.ts";
+import { stoppedChains, waitingDecisions } from "./rooms.ts";
 import { type ConversationRun, type RunSource } from "./run-state.ts";
 import { selectedAgentHandle, useApp, useConfig } from "./store.ts";
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
 export type Member = { name: string; role: string; accent?: string; preset?: string };
 export type TeamSettings = { operator?: string; members: Record<string, Member> };
 
@@ -44,10 +43,9 @@ export function memberOf(agents: readonly Agent[], conv: number): Agent | undefi
 export type Waiting = { decisions: number; stopped: number };
 
 /** What each agent waits on the operator for: its open decisions and stopped chains in open rooms. */
-export function waitingOn(agents: readonly Agent[], rooms: Record<string, RoomRecord>, app: RunSource): Record<string, Waiting> {
-  const timelines = Object.values(rooms).map((room) => [room, postsOf(app.convs[room.conv])] as const);
-  const decisions = timelines.flatMap(([room, posts]) => waitingDecisions(room, posts));
-  const stopped = timelines.flatMap(([room, posts]) => stoppedChains(room, posts));
+export function waitingOn(agents: readonly Agent[], rooms: Record<string, RoomRecord>): Record<string, Waiting> {
+  const decisions = Object.values(rooms).flatMap(waitingDecisions);
+  const stopped = Object.values(rooms).flatMap(stoppedChains);
   const by = (list: PostData[], handle: string) => list.filter((post) => post.author === handle).length;
   return Object.fromEntries(
     agents.map((agent) => [
@@ -99,10 +97,10 @@ export function runningHelpers(tasks: readonly TaskLike[], agents: readonly Agen
 
 export function useTeam(): { agents: Agent[]; selected: Agent; operator: string } {
   const app = useApp();
-  const settings = useConfig<any>("settings");
-  const ui = useConfig<any>("ui");
-  const themes = useConfig<Record<string, { vars: Record<string, string> }>>("themes");
-  const leadAccent = themes?.[ui?.theme]?.vars["--accent"] ?? "var(--accent)";
+  const settings = useConfig("settings");
+  const ui = useConfig("ui");
+  const themes = useConfig("themes");
+  const leadAccent = (ui?.theme ? themes?.[ui.theme]?.vars["--accent"] : undefined) ?? "var(--accent)";
   const agents = rosterAgents(settings?.team, app.team, leadAccent);
   const handle = selectedAgentHandle(app);
   return { agents, selected: agents.find((agent) => agent.handle === handle) ?? agents[0]!, operator: settings?.team?.operator ?? "Operator" };

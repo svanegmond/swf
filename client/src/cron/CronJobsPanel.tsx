@@ -1,24 +1,17 @@
 import { useEffect, useState, type ReactNode } from "react";
+import type { CronJob } from "../../../shared/config-types.ts";
+import type { CronRun, CronStatus, CronStatusJob } from "../../../shared/protocol.ts";
 import { Markdown } from "../markdown.tsx";
 import { store } from "../store.ts";
 import { useTeam } from "../team.ts";
 import { ago, Card, Icon, Switch } from "../ui.tsx";
 
-type CronJobConfig = Record<string, any>;
-type CronStatusJob = {
-  name: string;
-  nextAt?: number;
-  lastRun?: { at: number; status: string; manual?: boolean };
-  skipStreak?: number;
-};
-type CronRun = { at: number; status: string; manual?: boolean; detail?: string; runAs?: string; conversationId?: number; requestId?: string };
-
-const schedule = (job: any) => (job.every ? `Every ${job.every}` : job.at ? `At ${new Date(job.at).toLocaleString()}` : `Cron ${job.cron}`);
+const schedule = (job: CronJob) => (job.every ? `Every ${job.every}` : job.at ? `At ${new Date(job.at).toLocaleString()}` : `Cron ${job.cron}`);
 
 /** What the Run as picker and the Jobs groups call a job with no runAs. */
 export const NO_RUN_AS = "Nobody";
 
-const runAs = (job: CronJobConfig): string => job.runAs ?? "";
+const runAs = (job: CronJob): string => job.runAs ?? "";
 
 /** Show a job run in the Agent panel, under the agent it ran as, scrolled to the run's prompt. */
 function openRun(run: CronRun) {
@@ -33,13 +26,13 @@ function openRun(run: CronRun) {
 }
 
 export type CronJobsPanelProps = {
-  jobs: CronJobConfig;
-  status?: { schedulerTasks?: number; jobs?: CronStatusJob[] };
+  jobs: Record<string, CronJob>;
+  status?: CronStatus;
   editable?: boolean;
   onRefreshStatus?: () => void;
   onToggleEnabled?: (jobName: string, enabled: boolean) => void;
   onRun?: (jobName: string) => void;
-  onEdit?: (jobName: string, job: any) => void;
+  onEdit?: (jobName: string, job: CronJob) => void;
   onDelete?: (jobName: string) => void;
   empty?: ReactNode;
 };
@@ -79,7 +72,7 @@ export function CronJobsPanel({
       setHistory([]);
       return;
     }
-    store.rpc<CronRun[]>("cron_history", { job: viewing, limit: 50 }).then(setHistory).catch(() => setHistory([]));
+    store.rpc<CronRun[]>("cron_history", { job: viewing }).then(setHistory).catch(() => setHistory([]));
   }, [viewing, status]);
 
   useEffect(() => {
@@ -136,7 +129,7 @@ export function CronJobsPanel({
                       {history.map((run, index) => (
                         <tr key={index} data-run={run.conversationId}>
                           <td>{new Date(run.at).toLocaleString()}</td>
-                          <td><span className="chip" data-tone={run.status === "sent" ? "success" : "danger"}>{run.status}{run.manual ? " · manual" : ""}</span></td>
+                          <td><span className="chip" data-tone={run.status === "reported" ? "success" : run.status === "failed" || run.status === "skipped" || run.status === "error" ? "danger" : undefined}>{run.status}{run.manual ? " · manual" : ""}</span></td>
                           <td className="dim">{run.detail ?? ""}</td>
                           <td>{run.conversationId !== undefined && <button className="btn sm ghost" data-action="open-run" onClick={() => openRun(run)}>Open</button>}</td>
                         </tr>

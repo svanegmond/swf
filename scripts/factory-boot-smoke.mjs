@@ -1,10 +1,9 @@
-// Same contract as the factory image without Docker: empty SWF_ROOT boots and /api/health is ok.
+// Boot an empty workspace and check the served UI and health endpoint.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { dirname } from "node:path";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const data = mkdtempSync(join(tmpdir(), "swf-boot-smoke-"));
@@ -15,6 +14,7 @@ const child = spawn(process.execPath, [join(root, "scripts", "factory-entrypoint
   env: {
     ...process.env,
     SWF_ROOT: data,
+    SWF_HOST: "127.0.0.1",
     PORT: String(port),
     SWF_INFERENCE_API_KEY: process.env.SWF_INFERENCE_API_KEY || "sk-smoke-not-a-real-key",
     SWF_EGRESS_URL: "",
@@ -32,28 +32,35 @@ child.stderr.on("data", (chunk) => {
 });
 
 const deadline = Date.now() + 30_000;
-let ok = false;
+let healthy = false;
 try {
   while (Date.now() < deadline) {
     if (child.exitCode !== null) throw new Error(`server exited early (${child.exitCode})\n${output}`);
     try {
       const response = await fetch(`http://127.0.0.1:${port}/api/health`);
-      if (response.ok) {
-        const body = await response.json();
-        if (body?.ok === true) {
-          ok = true;
-          break;
-        }
+      if (response.ok && (await response.json()).ok === true) {
+        healthy = true;
+        break;
       }
     } catch {
-      // not up yet
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      continue;
     }
-    await new Promise((r) => setTimeout(r, 200));
+    await new Promise((resolve) => setTimeout(resolve, 200));
   }
-  if (!ok) throw new Error(`health never became ok\n${output}`);
+  if (!healthy) throw new Error(`GET /api/health never returned ok\n${output}`);
+
+  const page = await fetch(`http://127.0.0.1:${port}/`);
+  if (!page.ok) throw new Error(`GET / returned ${page.status}`);
+  if (!(await page.text()).includes('<div id="root">')) throw new Error("GET / omitted the app mount element");
+  console.log("ok: GET / serves the app shell");
   console.log("ok: empty SWF_ROOT boot answered /api/health");
 } finally {
-  child.kill("SIGTERM");
-  await new Promise((r) => child.on("exit", r));
+  if (child.exitCode === null) {
+    await new Promise((resolve) => {
+      child.once("exit", resolve);
+      child.kill("SIGTERM");
+    });
+  }
   rmSync(data, { recursive: true, force: true });
 }

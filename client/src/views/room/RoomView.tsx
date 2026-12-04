@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
-import { addressees, answerOf, HOP_LIMIT, parseMentions, type PostData, type RoomRecord } from "../../../../shared/team.ts";
+import { addressees, answerOf, parseMentions, stopsChain, type PostData, type RoomRecord } from "../../../../shared/team.ts";
 import { defineView } from "../../focus/model.ts";
 import { Markdown } from "../../markdown.tsx";
-import { mentionAt, openRoom, postMarkdown, postsOf, ROOM_VIEW_ID, stopsChain, useTeamState, waitingDecisions } from "../../rooms.ts";
+import { mentionAt, openRoom, postMarkdown, postsOf, ROOM_VIEW_ID, useTeamState, waitingDecisions } from "../../rooms.ts";
 import { store, useApp, useConv } from "../../store.ts";
 import { useTeam, type Agent } from "../../team.ts";
 import { AgentTag } from "../../TeamPicker.tsx";
@@ -38,13 +38,16 @@ function Room({ id, room }: { id: string; room: RoomRecord }) {
   const { agents, operator } = useTeam();
   const tag = (handle: string) => <RoomTag key={handle} handle={handle} agents={agents} operator={operator} />;
   const files = useMemo(() => new Set(app.entries.filter((entry) => entry.kind === "file").map((entry) => entry.path)), [app.entries]);
-  const pendingDecisions = useMemo(() => waitingDecisions(room, posts), [room, posts]);
+  const pendingDecisions = useMemo(() => waitingDecisions(room), [room]);
   const pendingIds = useMemo(() => new Set(pendingDecisions.map((post) => post.id)), [pendingDecisions]);
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
-    store.watch(room.conv);
+    const release = store.hold(room.conv);
     const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
+    return () => {
+      release();
+      clearInterval(timer);
+    };
   }, [room.conv]);
 
   const scroller = useRef<HTMLDivElement>(null);
@@ -94,7 +97,7 @@ function Room({ id, room }: { id: string; room: RoomRecord }) {
               <DecisionPost key={post.id} room={id} open={room.open} post={post} answer={answerOf(post, posts)} tag={tag} operator={operator} />
             )
           ) : (
-            <Post key={post.id} post={post} to={addressees(post, posts)} stopped={stopsChain(post, posts)} tag={tag} now={now} files={files} onClick={followPageLink} />
+            <Post key={post.id} post={post} to={addressees(post, posts)} stopped={stopsChain(post)} tag={tag} now={now} files={files} onClick={followPageLink} />
           ),
         )}
       </div>
@@ -138,7 +141,7 @@ export function Post({ post, to, stopped, tag, now, files, onClick }: { post: Po
       </div>
       {stopped && (
         <div className="msg failed" data-chain-stopped={post.id}>
-          <div className="note">Chain stopped after {HOP_LIMIT} hops; post to continue.</div>
+          <div className="note">{post.stopped ?? "Circuit breaker paused wakes"}; post to continue.</div>
         </div>
       )}
     </>

@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const SERVICE = "dev";
-export const PROJECT_DEFAULT = "swf-dev";
+export const PROJECT_DEFAULT = "swf-browser";
 const PROJECT_NAME = /^[a-z0-9][a-z0-9_-]{0,40}$/;
 const UP_TIMEOUT_MS = 300_000;
 

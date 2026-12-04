@@ -23,7 +23,7 @@ import {
 } from "../shared/branches.ts";
 import { humanInput } from "./chat-submit.ts";
 import { textOf } from "./message-text.ts";
-import { AgentRoots, agentRootOf, archiveAgentRoot, backfillAgentRoots, resolveSpawnEntry, ensureAgentRootsDoc, watchAgentRoots } from "./agent-roots.ts";
+import { AgentRoots, agentRootOf, archiveAgentRoot, resolveSpawnEntry, ensureAgentRootsDoc, watchAgentRoots } from "./agent-roots.ts";
 import type { EffectiveSettings } from "./effective-settings.ts";
 import type { InputCaptures } from "./input-captures.ts";
 import { TeamAgents } from "./team.ts";
@@ -77,7 +77,13 @@ type BranchRow = Readonly<{
   label: string;
   anchorLabel: string;
   archived?: boolean;
+  latestEntryId?: EntryId;
 }>;
+
+async function latestEntryOf(tx: Tx, id: ConversationId): Promise<{ latestEntryId: EntryId } | Record<string, never>> {
+  const { items: [newest] } = await tx.scanEntries({ conversationId: id, order: "descending" }, 1);
+  return newest === undefined ? {} : { latestEntryId: newest.id };
+}
 
 async function newestUserTurn(tx: Tx, source: ConversationId): Promise<EntryId | undefined> {
   let cursor: Cursor | undefined;
@@ -200,7 +206,6 @@ export class BranchService {
   async tree(showArchived = false): Promise<BranchTree> {
     const teamIndex = (await this.#harness.snapshot(TeamAgents, BACKGROUND_CONTEXT)) ?? {};
     return this.#harness.commit(async (tx) => {
-      await backfillAgentRoots(tx);
       let hasArchived = false;
       const rows: BranchRow[] = [];
       for (const [key, facts] of Object.entries(await tx.doc(Branches))) {
@@ -222,6 +227,7 @@ export class BranchService {
           label: labelFrom(textOf(prompt.model?.[0])),
           anchorLabel: anchor === undefined ? "untitled" : labelFrom(textOf(anchor.model?.[0])),
           ...(facts.archived ? { archived: true } : {}),
+          ...(await latestEntryOf(tx, id)),
         });
       }
       const bySource = new Map<number, BranchRow[]>();
@@ -243,6 +249,7 @@ export class BranchService {
             anchorLabel: row.anchorLabel,
             children: childrenOf(row.id),
             ...(row.archived ? { archived: true } : {}),
+            ...(row.latestEntryId === undefined ? {} : { latestEntryId: row.latestEntryId }),
           }));
       const memberRoots: RootNode[] = [];
       for (const [handle, member] of Object.entries(this.#effective.settings.team.members)) {
@@ -254,6 +261,7 @@ export class BranchService {
           label: member.name,
           handle,
           children: childrenOf(id),
+          ...(await latestEntryOf(tx, id)),
         });
       }
       const agentRoots: RootNode[] = [];
@@ -273,6 +281,7 @@ export class BranchService {
           ...(spawnEntryId !== 0 ? { spawnEntryId } : {}),
           ...(row.spawnAnchorLabel === undefined ? {} : { spawnAnchorLabel: row.spawnAnchorLabel }),
           ...(row.archived ? { archived: true } : {}),
+          ...(await latestEntryOf(tx, id)),
         });
       }
       agentRoots.sort((left, right) => left.conversationId - right.conversationId);
@@ -282,6 +291,7 @@ export class BranchService {
         label: "Lead",
         handle: "lead",
         children: childrenOf(ROOT_CONVERSATION_ID),
+        ...(await latestEntryOf(tx, ROOT_CONVERSATION_ID as ConversationId)),
       };
       const branchIds: ConversationId[] = rows.map((row) => row.id as ConversationId);
       const rootIds: ConversationId[] = [
@@ -291,15 +301,16 @@ export class BranchService {
         ...branchIds,
       ];
       const inTree = new Set<ConversationId>(rootIds);
-      const otherRoots: RootNode[] = [...new Set(rows.map((row) => row.source as ConversationId))]
-        .filter((id) => !inTree.has(id))
-        .sort((left, right) => left - right)
-        .map((id): RootNode => ({
+      const otherRoots: RootNode[] = [];
+      for (const id of [...new Set(rows.map((row) => row.source as ConversationId))].filter((id) => !inTree.has(id)).sort((left, right) => left - right)) {
+        otherRoots.push({
           conversationId: id,
-          kind: "root" as const,
+          kind: "root",
           label: Object.keys(teamIndex).find((handle) => teamIndex[handle] === id) ?? `Conversation ${id}`,
           children: childrenOf(id),
-        }));
+          ...(await latestEntryOf(tx, id)),
+        });
+      }
       return {
         roots: [lead, ...memberRoots, ...agentRoots, ...otherRoots],
         ...(hasArchived ? { hasArchived: true } : {}),

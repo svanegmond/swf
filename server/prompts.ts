@@ -32,9 +32,11 @@ function layerSummary(layer: PromptLayer): PromptLayerSummary {
 /** File-backed prompt operations shared by swf_prompts and prompts.* RPCs. */
 export class PromptsService {
   readonly #factory: Factory;
+  readonly #snippetsService: SnippetsService;
 
-  constructor(factory: Factory) {
+  constructor(factory: Factory, snippets: SnippetsService) {
     this.#factory = factory;
+    this.#snippetsService = snippets;
   }
 
   #member(handle: string): TeamAgent {
@@ -44,7 +46,7 @@ export class PromptsService {
   }
 
   #snippets(): SnippetsService {
-    return new SnippetsService(this.#factory.paths.snippetsDir);
+    return this.#snippetsService;
   }
 
   async list(handle = "lead", detail = false): Promise<AgentPromptLayers | AgentPromptInventory> {

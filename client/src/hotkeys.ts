@@ -36,13 +36,13 @@ export function comboOf(event: KeyboardEvent): string {
   return `${mods}${shift}${key}`;
 }
 
-export function combos(overrides: Record<string, string> | undefined): Map<string, string> {
+export function combos(overrides: Partial<Record<string, string>> | undefined): Map<string, string> {
   const map = new Map<string, string>();
   for (const action of ACTIONS) map.set(overrides?.[action.id] ?? action.combo, action.id);
   return map;
 }
 
-export function comboFor(id: string, overrides: Record<string, string> | undefined): string {
+export function comboFor(id: string, overrides: Partial<Record<string, string>> | undefined): string {
   return overrides?.[id] ?? ACTIONS.find((action) => action.id === id)?.combo ?? "";
 }
 

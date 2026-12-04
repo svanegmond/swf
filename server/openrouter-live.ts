@@ -30,6 +30,15 @@ type OpenRouterChatApi = "openai-completions" | "anthropic-messages";
 const ZERO_COST: ModelCost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
 /**
+ * OpenRouter Anthropic chat ids: pinned (`anthropic/…`) and latest-resolution aliases (`~anthropic/…`).
+ * Alias ids must still use the Messages API so pi-ai attaches `cache_control`; a bare `startsWith("anthropic/")`
+ * check leaves aliases on openai-completions with no cache breakpoints (full-price input every turn).
+ */
+export function isOpenRouterAnthropicId(id: string): boolean {
+  return id.startsWith("anthropic/") || id.startsWith("~anthropic/");
+}
+
+/**
  * What a model accepts as input. pi-ai swaps images for a text placeholder only when the model does not list "image",
  * so a text-only model must not claim it, or an earlier image in the conversation is sent and the provider refuses.
  */
@@ -69,7 +78,8 @@ export function mapWireChatToPiModels(
   return entries.flatMap((entry): Model<OpenRouterChatApi>[] => {
     const row = wireEntryToCatalogRow(entry);
     if (!isChatModel(row)) return [];
-    const api: OpenRouterChatApi = entry.id.startsWith("anthropic/") ? "anthropic-messages" : "openai-completions";
+    const anthropic = isOpenRouterAnthropicId(entry.id);
+    const api: OpenRouterChatApi = anthropic ? "anthropic-messages" : "openai-completions";
     const contextWindow = entry.top_provider?.context_length ?? entry.context_length ?? 128_000;
     const maxTokens = entry.top_provider?.max_completion_tokens ?? 8_192;
     const cost: ModelCost = entry.pricing ? openRouterCost(entry.pricing as OpenRouterPricing) : ZERO_COST;
@@ -88,6 +98,8 @@ export function mapWireChatToPiModels(
       cost,
       reasoning,
       ...(thinkingLevelMap ? { thinkingLevelMap } : {}),
+      // Keep 1h Anthropic cache when PI_CACHE_RETENTION=long (server/index.ts); Messages API applies cache_control.
+      ...(anthropic ? { compat: { supportsLongCacheRetention: true } } : {}),
       contextWindow,
       maxTokens,
     } satisfies Model<OpenRouterChatApi>];

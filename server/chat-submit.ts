@@ -3,11 +3,11 @@ import type { UserInput } from "@earendil-works/pi-durable";
 import { assertChatAttachmentPath, assertNoAttachmentPathLines, MAX_CHAT_IMAGE_BYTES, mimeTypeForChatImagePath } from "../shared/chat-attachments.ts";
 import type { SubmitWireContent, UserSubmitPart } from "../shared/protocol.ts";
 import type { InputCaptures } from "./input-captures.ts";
-import { SkillsLibrary } from "./skills.ts";
+import { getSkillsLibrary } from "./skills.ts";
 import type { WorkspaceService } from "./workspace.ts";
 
 export function humanInput(workspace: WorkspaceService, captures: InputCaptures, skillsDir: string, content: SubmitWireContent): UserInput {
-  return new SkillsLibrary(skillsDir).expandInput(captures.redact(resolveUserInput(workspace, content)));
+  return getSkillsLibrary(skillsDir).expandInput(captures.redact(resolveUserInput(workspace, content)));
 }
 
 /** Turn a wire submit into pi-durable user input. Images are read from workspace files at submit time. */

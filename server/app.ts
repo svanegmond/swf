@@ -76,7 +76,7 @@ export async function startApp(options: AppOptions): Promise<App> {
     captures = new InputCaptures((key, value) => void f.store.apply("settings", "set", key, value));
     tasks = new TasksService(f);
     branches = new BranchService(f.harness, f.effective, workspace, captures);
-    const prompts = new PromptsService(f);
+    const prompts = new PromptsService(f, snippets);
     const factoryRows = operations.add("factory", [
       ...factoryControlOperations({
         tasks,
@@ -95,7 +95,7 @@ export async function startApp(options: AppOptions): Promise<App> {
       ...coreOperations(f),
       ...workspaceOperations(workspace),
       ...conversationNavOperations(f, branches),
-      ...settingsOperations(f, snippets, () => harnessDir),
+      ...settingsOperations(f, () => harnessDir),
       ...promptsOperations(prompts, f),
     ]);
     f.registry.install(createFactoryExtension(f.effective, f.paths.promptFile, f.paths.workspace, snippets, factoryRows, branches));
@@ -118,7 +118,6 @@ export async function startApp(options: AppOptions): Promise<App> {
       files: hostFiles(paths.workspace),
       captures: { add: (capture) => captures.add(capture), take: (name) => captures.take(name) },
       route: (method, path, handler) => host.route(method, path, handler),
-      onReport: (listener) => f.reportListeners.push(listener),
       onClose: (listener) => {
         f.onClose.push(listener);
       },
@@ -168,11 +167,22 @@ export async function startApp(options: AppOptions): Promise<App> {
       console.error("[branches] push failed", error);
     });
   let branchPush: Promise<void> | undefined;
+  // unwatched branches carry only the tree's latestEntryId, so entry bursts refresh it, at most once a second
+  let latestTimer: NodeJS.Timeout | undefined;
+  const pushLatestEntries = () => {
+    if (latestTimer) return;
+    latestTimer = setTimeout(() => {
+      latestTimer = undefined;
+      branchPush = pushBranchTree();
+    }, 1000);
+    latestTimer.unref();
+  };
   const teamFeed = factory.harness.observeCommits({
     advance: (publication) => {
       if (publication.changes.some((change) => change.type === "document" && (change.record.kind === "team.rooms" || change.record.kind === "team.status"))) {
         void factory.rooms.state(factory.harness, bgContext).then((state) => bridge.push("team", state));
       }
+      if (publication.changes.some((change) => change.type === "entry")) pushLatestEntries();
       if (publication.changes.some((change) => change.type === "document" && change.record.kind === "team.agents")) {
         branchPush = pushBranchTree();
       }

@@ -7,7 +7,7 @@ import { SectionHead } from "../ui.tsx";
 const setPinned = (names: string[]) => store.rpc("config_set", { domain: "settings", key: "pinnedSkills", value: names });
 
 export function SkillsSection() {
-  const settings = useConfig<{ skillsDir?: string; pinnedSkills?: string[] }>("settings");
+  const settings = useConfig("settings");
   const skills = useSkills();
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");

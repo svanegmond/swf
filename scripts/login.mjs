@@ -1,24 +1,19 @@
 #!/usr/bin/env node
 // Host-side subscription login for the SWF service identity. Run as the user the service runs as.
 //   node scripts/login.mjs              device-code login for Codex (default)
-//   node scripts/login.mjs cursor       browser PKCE login for Cursor models
 //   node scripts/login.mjs --status     non-secret status for the default provider (codex)
-//   node scripts/login.mjs cursor --status
 //   node scripts/login.mjs --logout     remove the stored Codex credential
-//   node scripts/login.mjs cursor --logout
 // The file is Pi's auth.json (SWF_CREDENTIALS_FILE or $PI_CODING_AGENT_DIR override); SWF touches only the named provider entry.
 import { createInterface } from "node:readline/promises";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
-import { buildCursorProvider, CURSOR_PROVIDER_ID } from "../server/cursor-provider.ts";
 import { FileCredentialStore, resolveCredentialsPath } from "../server/credential-store.ts";
 import { ANTHROPIC_PROVIDER_ID, CODEX_PROVIDER_ID } from "../server/models.ts";
 import { makePaths } from "../server/paths.ts";
 
 const PROVIDERS = {
   [CODEX_PROVIDER_ID]: { label: "Codex", mount: (models) => models.setProvider(openaiCodexProvider()) },
-  [CURSOR_PROVIDER_ID]: { label: "Cursor", mount: (models) => models.setProvider(buildCursorProvider()) },
   [ANTHROPIC_PROVIDER_ID]: { label: "Anthropic", mount: (models) => models.setProvider(anthropicProvider()) },
 };
 
@@ -96,6 +91,6 @@ if (mode === "--logout") {
     rl.close();
   }
 } else {
-  console.error("usage: node scripts/login.mjs [cursor] [--status|--logout]");
+  console.error("usage: node scripts/login.mjs [--status|--logout]");
   process.exit(2);
 }

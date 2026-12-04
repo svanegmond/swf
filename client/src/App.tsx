@@ -8,7 +8,7 @@ import { ListsPanel } from "./panels/ListsPanel.tsx";
 import { SettingsModal } from "./settings/Modal.tsx";
 import { useNarrow } from "./layout.ts";
 import { runningConversationIds, useRun } from "./run-state.ts";
-import { store, useApp, useConfig, useTopic } from "./store.ts";
+import { store, useApp, useConfig } from "./store.ts";
 import { chromeFor, EMPTY_BADGE_LATCH, stepBadge, type TabBadge } from "./tab-badge.ts";
 import { uiState, useUi } from "./uistate.ts";
 import { BrowseModels } from "./model/BrowseModels.tsx";
@@ -47,14 +47,13 @@ function Splitter({ panel }: { panel: "lists" | "agent" }) {
   );
 }
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
 /**
  * Themes are CSS variables: switching one only swaps the variables on <html>; no code, no reload. A selected member's
  * accent replaces the theme's for the whole chrome.
  */
 function useTheme() {
-  const ui = useConfig<any>("ui");
-  const themes = useConfig<Record<string, { vars: Record<string, string> }>>("themes");
+  const ui = useConfig("ui");
+  const themes = useConfig("themes");
   const { selected } = useTeam();
   const accent = selected.member === undefined ? undefined : selected.accent;
   useEffect(() => {
@@ -109,7 +108,7 @@ function useTabBadge() {
 export function App() {
   useTheme();
   useTabBadge();
-  const ui = useConfig<any>("ui");
+  const ui = useConfig("ui");
   const app = useApp();
   const state = useUi();
   const narrow = useNarrow();

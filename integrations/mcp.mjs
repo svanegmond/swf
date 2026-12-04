@@ -1,16 +1,5 @@
-// One catalog of remote Streamable HTTP MCP servers.
-// The client lives in the server package (sdk.remoteMcp). This file is copied into a factory
-// data directory, so it cannot import @earendil-works/pi-mcp.
-//
-// GBrain rows (e.g. name `gbrain`): this module only wires the factory to the brain's MCP URL.
-// - Factory: `extensionSettings.mcp.servers` row (url, Authorization credential or env,
-//   optional expose + deny), bearer in SWF_CREDENTIALS_FILE via Settings → Tools → Connect,
-//   then factory_reload when expose changes. Narrow the surface with expose/deny; see
-//   integrations/gbrain.md and integrations/README.md § GBrain.
-// - Brain process: dream, synthesis, embeddings, and provider keys live on the GBrain host under
-//   `$GBRAIN_HOME/deploy/env` (operator-maintained, not in Git, not SWF's /etc/swf/*.env).
-//   Restart the brain serve unit after editing that file; pin dream models with `gbrain config set`.
-//   Do not put brain LLM keys in the factory environment or in MCP settings.
+// Remote MCP servers are configured per factory. This module runs in the factory data directory,
+// so it cannot import the server package directly.
 const TIMEOUT_MS = 10_000;
 
 const within = async (work) => {

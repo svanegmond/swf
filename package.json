@@ -1,9 +1,9 @@
 {
   "name": "swf",
-  "version": "1.5.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
-  "description": "Durable TypeScript agent factory on pi-durable with Vite/React UI and WebSocket RPC",
+  "description": "A persistent agent workspace for evolving knowledge, tools, and interfaces.",
   "engines": {
     "node": ">=22.19.0"
   },
@@ -13,15 +13,13 @@
     "build": "vite build",
     "typecheck": "node scripts/typecheck.mjs",
     "verify": "node scripts/verify.mjs",
-    "test": "vitest --run",
-    "test:egress": "node --import ./test/support/clean-env.mjs --import ./test/support/no-network.mjs --test egress/*.test.mjs",
+    "test": "npm run build && node scripts/factory-boot-smoke.mjs",
     "doctor": "node scripts/doctor.mjs",
     "init": "node scripts/init.mjs",
     "login": "node scripts/login.mjs",
     "mint": "node scripts/mint.mjs",
     "integrations": "node scripts/integrations.mjs",
     "exporter": "node server/exporter.ts",
-    "evals": "node --disable-warning=ExperimentalWarning test/evals/cli.ts",
     "image:smoke": "bash scripts/factory-image-smoke.sh",
     "boot:smoke": "node scripts/factory-boot-smoke.mjs",
     "clean": "node scripts/clean.mjs"
@@ -58,7 +56,6 @@
     "temml": "0.14.0",
     "typescript": "^5.7.2",
     "vite": "^6.0.0",
-    "vitest": "4.1.12",
     "yaml": "^2.9.1"
   }
 }

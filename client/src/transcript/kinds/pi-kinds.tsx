@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Markdown } from "../../markdown.tsx";
 import { registerEntryKind, type EntryRenderCtx } from "../entry-kinds.tsx";
 import { AssistantBlocks, Who } from "../transcript-view.tsx";
-import { isInstrumentationOnly, isToolOnly, textOf, UserPrompt } from "../render-shared.tsx";
+import { isInstrumentationOnly, isToolOnly, textOf, UserPrompt, type Block } from "../render-shared.tsx";
 
 export function registerPiEntryKinds(): void {
   registerEntryKind("pi.user", ({ entry, editable, nested, chipGroup }) => (
@@ -12,13 +12,14 @@ export function registerPiEntryKinds(): void {
     const message = entry.model?.[0];
     if (message?.role !== "assistant") return null;
     const failed = message.stopReason === "error" || message.stopReason === "aborted";
-    const hasBlocks = message.content.length > 0;
+    const blocks: Block[] = Array.isArray(message.content) ? (message.content as Block[]) : [];
+    const hasBlocks = blocks.length > 0;
     if (!hasBlocks && !failed) return null;
-    const toolOnly = isToolOnly(message.content) || isInstrumentationOnly(message.content);
+    const toolOnly = isToolOnly(blocks) || isInstrumentationOnly(blocks);
     return (
       <div className={`msg assistant${failed ? " failed" : ""}${toolOnly ? " tool-only" : ""}`} data-entry={entry.id}>
         {showWho && <Who speaker={speaker} model={message.model} />}
-        <AssistantBlocks blocks={message.content} results={results} live={live} nested={nested} />
+        <AssistantBlocks blocks={blocks} results={results} live={live} nested={nested} />
         {failed && <div className="note">{message.stopReason}: {message.errorMessage ?? "stopped"}</div>}
       </div>
     );

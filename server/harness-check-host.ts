@@ -32,7 +32,7 @@ export function dryLoadTarget(workspace: string, builtInOperations: readonly str
       files: hostFiles(workspace),
       captures: { add: (capture) => captures.add(capture), take: (name) => captures.take(name) },
       route: (method, path, handler) => registry.route(method, path, handler),
-      onReport: () => {},
+
       onClose: () => {},
       env: process.env,
       credentials: namedCredentials(process.env, workspace),

@@ -21,6 +21,8 @@ type NodeCommon = Readonly<{
   label: string;
   children: readonly BranchNode[];
   archived?: boolean;
+  /** Newest entry id when the tree was built: lets the sidebar mark unread work in conversations the tab does not watch. */
+  latestEntryId?: EntryId;
 }>;
 
 export type RootNode = NodeCommon &
@@ -57,11 +59,12 @@ function parseEach<T>(value: unknown, parse: (item: unknown) => T | undefined): 
 }
 
 function parseBranchNode(value: unknown): BranchNode | undefined {
-  if (!isRecord(value) || !hasOnly(value, ["conversationId", "kind", "anchor", "source", "prompt", "label", "anchorLabel", "children", "archived"])) return undefined;
-  const { conversationId, kind, anchor, source, prompt, label, anchorLabel, archived } = value;
+  if (!isRecord(value) || !hasOnly(value, ["conversationId", "kind", "anchor", "source", "prompt", "label", "anchorLabel", "children", "archived", "latestEntryId"])) return undefined;
+  const { conversationId, kind, anchor, source, prompt, label, anchorLabel, archived, latestEntryId } = value;
   if (typeof conversationId !== "number" || (kind !== "edit" && kind !== "aside") || typeof anchor !== "number" || typeof source !== "number") return undefined;
   if (typeof prompt !== "number" || typeof label !== "string" || typeof anchorLabel !== "string") return undefined;
   if (archived !== undefined && typeof archived !== "boolean") return undefined;
+  if (latestEntryId !== undefined && typeof latestEntryId !== "number") return undefined;
   const children = parseEach(value.children, parseBranchNode);
   return (
     children && {
@@ -74,6 +77,7 @@ function parseBranchNode(value: unknown): BranchNode | undefined {
       anchorLabel,
       children,
       ...(archived === undefined ? {} : { archived }),
+      ...(latestEntryId === undefined ? {} : { latestEntryId }),
     }
   );
 }
@@ -81,15 +85,16 @@ function parseBranchNode(value: unknown): BranchNode | undefined {
 function parseRootNode(value: unknown): RootNode | undefined {
   if (
     !isRecord(value) ||
-    !hasOnly(value, ["conversationId", "kind", "label", "children", "handle", "spawnParentId", "spawnEntryId", "spawnAnchorLabel", "archived"])
+    !hasOnly(value, ["conversationId", "kind", "label", "children", "handle", "spawnParentId", "spawnEntryId", "spawnAnchorLabel", "archived", "latestEntryId"])
   )
     return undefined;
-  const { conversationId, kind, label, handle, spawnParentId, spawnEntryId, spawnAnchorLabel, archived } = value;
+  const { conversationId, kind, label, handle, spawnParentId, spawnEntryId, spawnAnchorLabel, archived, latestEntryId } = value;
   if (typeof conversationId !== "number" || kind !== "root" || typeof label !== "string") return undefined;
   if (handle !== undefined && typeof handle !== "string") return undefined;
   if (spawnParentId !== undefined && typeof spawnParentId !== "number") return undefined;
   if (spawnEntryId !== undefined && typeof spawnEntryId !== "number") return undefined;
   if (spawnAnchorLabel !== undefined && typeof spawnAnchorLabel !== "string") return undefined;
+  if (latestEntryId !== undefined && typeof latestEntryId !== "number") return undefined;
   if (archived !== undefined && typeof archived !== "boolean") return undefined;
   const children = parseEach(value.children, parseBranchNode);
   return (
@@ -103,6 +108,7 @@ function parseRootNode(value: unknown): RootNode | undefined {
       ...(spawnEntryId === undefined ? {} : { spawnEntryId }),
       ...(spawnAnchorLabel === undefined ? {} : { spawnAnchorLabel }),
       ...(archived === undefined ? {} : { archived }),
+      ...(latestEntryId === undefined ? {} : { latestEntryId }),
     }
   );
 }
