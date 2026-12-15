@@ -1,5 +1,5 @@
-export const PAGES_DRILL_DEFAULT_DEPTH = 1;
-export const PAGES_DRILL_DEFAULT_LIMIT = 128;
-export const PAGES_DRILL_MAX_LIMIT = 500;
+export const PAGES_LIST_DEFAULT_DEPTH = 1;
+export const PAGES_LIST_DEFAULT_LIMIT = 128;
+export const PAGES_LIST_MAX_LIMIT = 500;
 export const PAGES_INDEX_DEFAULT_LIMIT = 10_000;
 export const PAGES_INDEX_MAX_LIMIT = 50_000;

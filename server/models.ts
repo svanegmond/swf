@@ -9,10 +9,10 @@ import { CATALOG_TTL_MS, type OpenRouterCatalog } from "./openrouter-catalog.ts"
 import { buildOpenCodeGoProvider, OPENCODE_GO_DIRECT_BASE_URL } from "./opencode-go.ts";
 import { type LiveOpenRouterDeps, registerOpenRouter } from "./openrouter-live.ts";
 
-export type EgressOrigin = string & { readonly __brand: "EgressOrigin" };
+type EgressOrigin = string & { readonly __brand: "EgressOrigin" };
 
 /** A router the factory reached: its canonical origin, the key it accepted, and the routes it granted. */
-export type EgressRoutes = {
+type EgressRoutes = {
   readonly origin: EgressOrigin;
   readonly key: string;
   readonly routes: ReadonlyMap<EgressRouteId, string>;
@@ -48,7 +48,7 @@ const INFERENCE_PROVIDERS = {
   },
 } as const;
 
-export type InferenceProvider = keyof typeof INFERENCE_PROVIDERS;
+type InferenceProvider = keyof typeof INFERENCE_PROVIDERS;
 
 const DEFAULT_INFERENCE_PROVIDER: InferenceProvider = "openrouter";
 
@@ -56,12 +56,12 @@ function isInferenceProvider(value: string): value is InferenceProvider {
   return Object.hasOwn(INFERENCE_PROVIDERS, value);
 }
 
-export type DirectInferenceConfig = {
+type DirectInferenceConfig = {
   readonly provider: InferenceProvider;
   readonly apiKey: string;
 };
 
-export type EgressConfig = {
+type EgressConfig = {
   readonly url: string;
   readonly key: string;
 };
@@ -73,33 +73,28 @@ function filled(env: NodeJS.ProcessEnv, name: string): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
-function canonicalEgressOrigin(value: string): string | undefined {
-  let url: URL;
+function parseEgressOrigin(value: string): EgressOrigin {
+  let url: URL | undefined;
   try {
     url = new URL(value);
   } catch {
-    return undefined;
+    // handled by the shape check below
   }
-  if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
-  if (url.username !== "" || url.password !== "") return undefined;
-  if (url.search !== "" || url.hash !== "") return undefined;
-  if (url.pathname.replace(/\/+$/, "") !== "") return undefined;
-  return url.origin;
-}
-
-function isEgressOrigin(value: string): value is EgressOrigin {
-  return canonicalEgressOrigin(value) === value;
-}
-
-export function parseEgressOrigin(value: string): EgressOrigin {
-  const canonical = canonicalEgressOrigin(value);
-  if (canonical === undefined || !isEgressOrigin(canonical)) {
+  if (
+    !url ||
+    (url.protocol !== "http:" && url.protocol !== "https:") ||
+    url.username !== "" ||
+    url.password !== "" ||
+    url.search !== "" ||
+    url.hash !== "" ||
+    url.pathname.replace(/\/+$/, "") !== ""
+  ) {
     throw new Error("SWF_EGRESS_URL must be http:// or https://<host>[:port] with no path, userinfo, query, or hash");
   }
-  return canonical;
+  return url.origin as EgressOrigin;
 }
 
-export function resolveDirectInference(env: NodeJS.ProcessEnv): DirectInferenceConfig | undefined {
+function resolveDirectInference(env: NodeJS.ProcessEnv): DirectInferenceConfig | undefined {
   const apiKey = filled(env, INFERENCE_KEY);
   const providerName = filled(env, INFERENCE_PROVIDER);
   if (providerName !== undefined && !isInferenceProvider(providerName)) {
@@ -109,10 +104,10 @@ export function resolveDirectInference(env: NodeJS.ProcessEnv): DirectInferenceC
     throw new Error(`${INFERENCE_PROVIDER} is set but ${INFERENCE_KEY} is not; set the key, or unset ${INFERENCE_PROVIDER}`);
   }
   if (!apiKey) return undefined;
-  return { provider: (providerName as InferenceProvider | undefined) ?? DEFAULT_INFERENCE_PROVIDER, apiKey };
+  return { provider: providerName ?? DEFAULT_INFERENCE_PROVIDER, apiKey };
 }
 
-export function resolveEgressConfig(env: NodeJS.ProcessEnv): EgressConfig | undefined {
+function resolveEgressConfig(env: NodeJS.ProcessEnv): EgressConfig | undefined {
   const url = filled(env, EGRESS_URL);
   const key = filled(env, EGRESS_KEY);
   if ((url === undefined) !== (key === undefined)) {
@@ -149,7 +144,7 @@ function isEgressRouteId(value: unknown): value is EgressRouteId {
   return typeof value === "string" && EGRESS_ROUTE_IDS.has(value);
 }
 
-export function routeToken(routeId: EgressRouteId, key: string): string {
+function routeToken(routeId: EgressRouteId, key: string): string {
   return ROUTE_TOKENS[routeId](key);
 }
 
@@ -161,7 +156,7 @@ function validPrefix(prefix: unknown): string | undefined {
 }
 
 /** Granted route id to router-chosen prefix. Unknown ids are skipped silently, a known id with a bad prefix with a warning. */
-export function parseGrantedRoutes(body: unknown): Map<EgressRouteId, string> {
+function parseGrantedRoutes(body: unknown): Map<EgressRouteId, string> {
   const routes = typeof body === "object" && body !== null ? (body as { routes?: unknown }).routes : undefined;
   if (!Array.isArray(routes)) throw new Error("response has no routes array");
   const granted = new Map<EgressRouteId, string>();
@@ -179,13 +174,13 @@ export function parseGrantedRoutes(body: unknown): Map<EgressRouteId, string> {
 }
 
 /** The router cannot serve right now: unreachable, timing out, erroring, or answering nonsense. Boot continues without it. */
-export class EgressRouterUnavailable extends Error {}
+class EgressRouterUnavailable extends Error {}
 
 /** The router answered 401, 403, or 407: it is up and rejects this key. A configuration error, fatal at boot. */
-export class EgressRouterRefused extends Error {}
+class EgressRouterRefused extends Error {}
 
 /** Routes the router grants this egressor. Throws EgressRouterUnavailable or EgressRouterRefused, naming what to fix. */
-export async function discoverEgressRoutes(
+async function discoverEgressRoutes(
   mode: EgressConfig,
   fetchImpl: typeof fetch = fetch,
 ): Promise<EgressRoutes> {
@@ -210,6 +205,7 @@ export async function discoverEgressRoutes(
   }
 }
 
+/** The router refuses WebSocket upgrades on OAuth routes, so Codex through it must use SSE (StreamOptions.transport). */
 function viaEgress(
   mode: EgressRoutes,
   routeId: Exclude<EgressRouteId, "openrouter">,
@@ -240,18 +236,9 @@ function viaEgress(
   };
 }
 
-/** The router refuses WebSocket upgrades on OAuth routes, so Codex through it must use SSE (StreamOptions.transport). */
-export function codexViaEgress(mode: EgressRoutes, prefix: string): Provider {
-  return viaEgress(mode, "openai-codex", prefix, openaiCodexProvider() as Provider, "Codex egress key");
-}
-
-export function anthropicViaEgress(mode: EgressRoutes, prefix: string): Provider {
-  return viaEgress(mode, "anthropic", prefix, anthropicProvider() as Provider, "Anthropic egress key");
-}
-
 export const CODEX_PROVIDER_ID = "openai-codex";
 export const ANTHROPIC_PROVIDER_ID = "anthropic";
-export const OPENCODE_GO_PROVIDER_ID = "opencode-go";
+const OPENCODE_GO_PROVIDER_ID = "opencode-go";
 
 /** Anthropic with only the stored OAuth login: a Pi-stored api_key entry or an ANTHROPIC_* env var must not reach it. */
 function anthropicLogin(): Provider {
@@ -316,7 +303,7 @@ export async function createFactoryModels(
   function routeSignature(router: EgressRoutes | undefined): string {
     return router
       ? [...router.routes.entries()]
-          .sort(([a], [b]) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
           .map(([id, prefix]) => `${id}=${prefix}`)
           .join("\n")
       : "";
@@ -334,9 +321,12 @@ export async function createFactoryModels(
     const signature = routeSignature(router);
     if (!boot && signature === applied) return;
     const openRouterChanged = boot || openRouterIdentity(router) !== openRouterMountKey;
-    const granted = new Set<string>(router ? [...router.routes.keys()].filter((id) => id !== directProviderId) : []);
-    for (const id of [...hidden]) if (!granted.has(id)) hidden.delete(id);
-    for (const id of granted) hidden.add(id);
+    hidden.clear();
+    if (router) {
+      for (const id of router.routes.keys()) {
+        if (id !== directProviderId) hidden.add(id);
+      }
+    }
     const stored = await store.list().catch((error: unknown) => {
       console.error(`[models] stored OAuth login unavailable: ${error instanceof Error ? error.message : "credential store failed"}`);
       return [];
@@ -364,26 +354,20 @@ export async function createFactoryModels(
       }
     }
 
-    const codexPrefix = router?.routes.get(CODEX_PROVIDER_ID);
-    if (router && codexPrefix !== undefined) {
-      models.setProvider(codexViaEgress(router, codexPrefix) as never);
-      mounted.push({ provider: CODEX_PROVIDER_ID, source: "router" });
-    } else if (loggedIn(CODEX_PROVIDER_ID)) {
-      models.setProvider(openaiCodexProvider() as never);
-      mounted.push({ provider: CODEX_PROVIDER_ID, source: "login" });
-    } else {
-      models.deleteProvider(CODEX_PROVIDER_ID);
-    }
-
-    const anthropicPrefix = router?.routes.get("anthropic");
-    if (router && anthropicPrefix !== undefined) {
-      models.setProvider(anthropicViaEgress(router, anthropicPrefix) as never);
-      mounted.push({ provider: ANTHROPIC_PROVIDER_ID, source: "router" });
-    } else if (loggedIn(ANTHROPIC_PROVIDER_ID)) {
-      models.setProvider(anthropicLogin() as never);
-      mounted.push({ provider: ANTHROPIC_PROVIDER_ID, source: "login" });
-    } else {
-      models.deleteProvider(ANTHROPIC_PROVIDER_ID);
+    for (const [providerId, keyName, directProvider] of [
+      [CODEX_PROVIDER_ID, "Codex egress key", openaiCodexProvider],
+      [ANTHROPIC_PROVIDER_ID, "Anthropic egress key", anthropicLogin],
+    ] as const) {
+      const prefix = router?.routes.get(providerId);
+      if (router && prefix !== undefined) {
+        models.setProvider(viaEgress(router, providerId, prefix, directProvider() as Provider, keyName) as never);
+        mounted.push({ provider: providerId, source: "router" });
+      } else if (loggedIn(providerId)) {
+        models.setProvider(directProvider() as never);
+        mounted.push({ provider: providerId, source: "login" });
+      } else {
+        models.deleteProvider(providerId);
+      }
     }
 
     if (direct?.provider === "opencode") {
@@ -400,24 +384,25 @@ export async function createFactoryModels(
       }
     }
 
-
-
     enabled.splice(0, enabled.length, ...mounted);
 
     if (mounted.some((entry) => entry.provider === OPENCODE_GO_PROVIDER_ID)) {
       const { errors } = await models.refresh({ providers: [OPENCODE_GO_PROVIDER_ID], force: true });
       const failure = errors.get(OPENCODE_GO_PROVIDER_ID);
-      if (failure && boot) console.warn(`[models] opencode-go model refresh failed at boot (${failure instanceof Error ? failure.message : "refresh failed"}); no OpenCode Go models until the next refresh`);
-      if (failure && !boot) console.warn(`[models] opencode-go model refresh failed after a grant change (${failure instanceof Error ? failure.message : "refresh failed"}); keeping the previous list`);
+      if (failure) {
+        const reason = failure instanceof Error ? failure.message : "refresh failed";
+        console.warn(
+          boot
+            ? `[models] opencode-go model refresh failed at boot (${reason}); no OpenCode Go models until the next refresh`
+            : `[models] opencode-go model refresh failed after a grant change (${reason}); keeping the previous list`,
+        );
+      }
     }
 
-
-
     if (openRouterChanged && catalogCell.current) {
-      try {
-        await models.refresh({ providers: ["openrouter"], force: true });
-      } catch (error) {
-        const reason = error instanceof Error ? error.message : "refresh failed";
+      const failure = (await models.refresh({ providers: ["openrouter"], force: true })).errors.get("openrouter");
+      if (failure) {
+        const reason = failure instanceof Error ? failure.message : "refresh failed";
         console.warn(`[models] openrouter catalog refresh failed ${boot ? "at boot" : "after a grant change"} (${reason}); picker stays empty until models.catalog`);
       }
     }
@@ -476,7 +461,7 @@ export function scheduleCatalogRefresh(
 }
 
 /** How often a running factory re-reads egress grants. A failed read keeps the providers already mounted. */
-export const EGRESS_GRANT_REFRESH_MS = 60_000;
+export const EGRESS_GRANT_REFRESH_MS = 3_600_000;
 
 export function scheduleEgressGrantRefresh(
   sync: () => Promise<void>,
@@ -504,15 +489,15 @@ export function scheduleEgressGrantRefresh(
 /** Default OpenRouter model slug seeded for a fresh factory. */
 export const DEFAULT_OPENROUTER_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free";
 
-/** Model a fresh factory seeds as active, per provider; each id is in that provider's pi-ai registry. */
+/** Model a fresh factory seeds as its first preset, per provider; each id is in that provider's pi-ai registry. */
 const PROVIDER_DEFAULT_MODEL: Record<string, string> = {
   openrouter: DEFAULT_OPENROUTER_MODEL,
   "openai-codex": "gpt-6.1-terra",
   anthropic: "claude-sonnet-5-5",
 };
 
-/** Active ref for a fresh factory: the default of the first enabled provider that has one, so the first turn can run. */
-export function defaultActiveRef(enabled: readonly EnabledProvider[]): string | undefined {
+/** The first preset's ref for a fresh factory: the default of the first enabled provider that has one, so the first turn can run. */
+export function defaultPresetRef(enabled: readonly EnabledProvider[]): string | undefined {
   const provider = enabled.find(({ provider }) => Object.hasOwn(PROVIDER_DEFAULT_MODEL, provider))?.provider;
   return provider && `${provider}/${PROVIDER_DEFAULT_MODEL[provider]}`;
 }

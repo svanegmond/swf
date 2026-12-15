@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode } from "react";
 import temml from "temml";
+import { MermaidBlock } from "./mermaid-block.tsx";
 import { imageToken, parseBlocks } from "./markdown-parse.ts";
 
 const SAFE_LINK = /^(https?:\/\/|\/|#|\.{1,2}\/|mailto:)/i;
@@ -11,7 +12,7 @@ function math(tex: string, display: boolean, key: string): ReactNode {
 
 function inline(text: string, keyBase: string, pagePath: string | undefined): ReactNode[] {
   const nodes: ReactNode[] = [];
-  const pattern = /(?:`[^`]+`|\\\([^\n]+?\\\)|\\\[[^\n]+?\\\]|\*\*[^*]+\*\*|!\[[^\]]*\]\([^)\s]+\)|\*[^*\s][^*]*\*|\[[^\]]+\]\([^)\s]+\)|https?:\/\/\S*[^\s.,;:!?)])/g;
+  const pattern = /(?:`[^`]+`|\\\([^\n]+?\\\)|\\\[[^\n]+?\\\]|\*\*[^*]+\*\*|~~[^~\s](?:[^~\n]*[^~\s])?~~|!\[[^\]]*\]\([^)\s]+\)|\*[^*\s][^*]*\*|\[[^\]]+\]\([^)\s]+\)|https?:\/\/\S*[^\s.,;:!?)])/g;
   let last = 0;
   let index = 0;
   for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
@@ -23,6 +24,7 @@ function inline(text: string, keyBase: string, pagePath: string | undefined): Re
     else if (token.startsWith("\\[")) nodes.push(math(token.slice(2, -2), true, key));
     else if (token.startsWith("`")) nodes.push(<code key={key}>{token.slice(1, -1)}</code>);
     else if (token.startsWith("**")) nodes.push(<strong key={key}>{inline(token.slice(2, -2), key, pagePath)}</strong>);
+    else if (token.startsWith("~~")) nodes.push(<del key={key}>{inline(token.slice(2, -2), key, pagePath)}</del>);
     else if (image) {
       if (image.src) nodes.push(<img key={key} src={image.src} alt={image.alt} />);
       else if (image.alt) nodes.push(image.alt);
@@ -54,6 +56,7 @@ export function Markdown({ source, pagePath, onToggleCheckbox }: { source: strin
         const key = `b${index}`;
         switch (block.kind) {
           case "code":
+            if (block.lang === "mermaid") return <MermaidBlock key={key} source={block.text} />;
             return (
               <pre key={key} data-lang={block.lang}>
                 <code>{block.text}</code>

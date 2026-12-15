@@ -12,6 +12,7 @@ import { Metrics } from "./host.ts";
 import { makePaths } from "./paths.ts";
 import { check, policyFromEnv } from "./security.ts";
 import { usageTotals } from "./traces.ts";
+import { TeamAgents } from "./team.ts";
 
 const context = BACKGROUND_CONTEXT;
 const paths = makePaths();
@@ -20,7 +21,9 @@ if (!existsSync(paths.dbFile)) {
   process.exit(1);
 }
 const harness = await Harness.open(await openNodeSqliteStorage(paths.dbFile), { models: createModels(), registry: createRegistry(), readOnly: true, settings: { documentRetentionMs: 0 } }, context);
-const root = await harness.root(context).catch(() => undefined);
+const reserved = await harness.root(context).catch(() => undefined);
+// Lead's current conversation: a rewrite moves it off the reserved root.
+const leadId = async () => (await harness.snapshot(TeamAgents, context))?.lead ?? reserved?.id;
 const metrics = new Metrics();
 const started = Date.now() / 1000;
 
@@ -31,13 +34,13 @@ metrics.gauge("swf_db_age_seconds", "Seconds since factory.sqlite (or its WAL) w
   return Math.round((Date.now() - Math.max(...times)) / 1000);
 });
 metrics.gauge("swf_exporter_start_time_seconds", "Unix time the exporter started", () => started);
-if (root) {
-  metrics.gauge("swf_run_busy", "1 while the root conversation is working on a run", async () => ((await harness.snapshot(LiveDoc, root.id, context))?.run === undefined ? 0 : 1));
+if (reserved) {
+  metrics.gauge("swf_run_busy", "1 while the root conversation is working on a run", async () => ((await harness.snapshot(LiveDoc, (await leadId())!, context))?.run === undefined ? 0 : 1));
   metrics.gauge("swf_run_failure", "1 for the reason the newest run ended without an answer, until dismissed or the next run starts", async () => {
-    const live = await harness.snapshot(LiveDoc, root.id, context);
+    const live = await harness.snapshot(LiveDoc, (await leadId())!, context);
     return live?.runFailure ? [{ labels: { reason: live.runFailure.reason }, value: 1 }] : [];
   });
-  metrics.gauge("swf_inbox_queued", "Messages queued behind the current run", async () => (await harness.snapshot(InboxDoc, root.id, context))?.items.length ?? 0);
+  metrics.gauge("swf_inbox_queued", "Messages queued behind the current run", async () => (await harness.snapshot(InboxDoc, (await leadId())!, context))?.items.length ?? 0);
   metrics.gauge("swf_tasks_live", "Unfinished durable tasks and their state, as stored", async () => {
     const inspection = await harness.inspect(context);
     const counts = new Map<string, number>();
@@ -47,7 +50,7 @@ if (root) {
     }
     return [...counts].map(([key, value]) => ({ labels: { kind: key.split("\u0000")[0]!, state: key.split("\u0000")[1]! }, value }));
   });
-  metrics.gauge("swf_cost_dollars", "Session spend", async () => (await usageTotals(harness)).cost);
+  metrics.gauge("swf_cost_dollars", "Session billed spend (subscription models are nominal and left out)", async () => (await usageTotals(harness)).cost);
 }
 
 const policy = policyFromEnv();

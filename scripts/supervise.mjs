@@ -10,10 +10,13 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const workspace = resolve(process.env.SWF_ROOT ?? root);
 const instance = (() => {
+  const file = join(workspace, ".swf", "instance.json");
+  if (!existsSync(file)) return {};
   try {
-    return JSON.parse(readFileSync(join(workspace, ".swf", "instance.json"), "utf8"));
-  } catch {
-    return {};
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch (error) {
+    console.error(`[supervisor] ${file} is unreadable: ${error.message}`);
+    process.exit(1);
   }
 })();
 const port = Number(process.env.PORT ?? instance.port ?? 4900);

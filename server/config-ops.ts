@@ -5,9 +5,9 @@ import { configDescribe } from "./config-describe.ts";
 import { atomicWrite } from "./fsutil.ts";
 import type { SettingsWatcher } from "./settings-watcher.ts";
 
-export type ConfigDeps = { store: ConfigStore; settings: SettingsWatcher };
+type ConfigDeps = { store: ConfigStore; settings: SettingsWatcher };
 
-export const CONFIG_KEY = str({ description: "Dotted path (settings, ui), job name (cron), theme name (themes), or prefix filter (config_describe)" });
+export const CONFIG_KEY = str({ description: "Dotted path (settings, ui), job name (cron), or prefix filter (config_describe)" });
 
 function readOptionalText(file: string): string | undefined {
   try {

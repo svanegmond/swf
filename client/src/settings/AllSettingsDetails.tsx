@@ -1,8 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { ConfigField, DomainDescription } from "../../../shared/config-fields.ts";
-import { listViews } from "../focus/view-registry.ts";
 import { store, useConfig } from "../store.ts";
-import { Card, Icon, Switch } from "../ui.tsx";
+import { Card, Icon, SectionHead, Switch } from "../ui.tsx";
+import { Err, useRpcError } from "./settings-helpers.tsx";
 import {
   type AllSettingsDomain,
   editorKindForField,
@@ -15,34 +15,7 @@ import {
 
 type RunRpc = (promise: Promise<unknown>) => Promise<void>;
 
-function ViewsField({ value, set }: { value: unknown; set: (next: unknown) => Promise<void> }) {
-  const registered = listViews();
-  const current = Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
-  const known = new Set(registered.map((view) => view.id));
-  const extra = current.filter((id) => !known.has(id));
-  const toggle = (id: string) => {
-    const next = current.includes(id) ? current.filter((item) => item !== id) : [...current, id];
-    void set(next);
-  };
-  return (
-    <div className="row wrap" data-config-field="cast">
-      {registered.map((view) => (
-        <label key={view.id} className="row small">
-          <input type="checkbox" checked={current.includes(view.id)} onChange={() => toggle(view.id)} />
-          {view.castLabel}
-        </label>
-      ))}
-      {extra.map((id) => (
-        <label key={id} className="row small">
-          <input type="checkbox" checked onChange={() => toggle(id)} />
-          {id}
-        </label>
-      ))}
-    </div>
-  );
-}
-
-function ConfigFieldRow({
+export function ConfigFieldRow({
   domain,
   field,
   root,
@@ -60,9 +33,7 @@ function ConfigFieldRow({
   const showReset = field.optional && fieldValueIsSet(field, value);
 
   let control: ReactNode;
-  if (field.key === "cast") {
-    control = <ViewsField value={value} set={set} />;
-  } else if (editorKind === "switch") {
+  if (editorKind === "switch") {
     control = <Switch checked={value === true} data-config-field={field.key} onChange={(next) => void set(next)} />;
   } else if (editorKind === "select") {
     control = (
@@ -115,6 +86,7 @@ function ConfigFieldRow({
         key={`${field.key}-${valueAtPath(root, field.key)}`}
         className="input mono grow"
         type={inputType}
+        placeholder={field.optional ? "default" : undefined}
         data-config-field={field.key}
         defaultValue={formatConfigEditorValue(field, value)}
         onBlur={(event) => {
@@ -149,7 +121,7 @@ function ConfigFieldRow({
 
   return (
     <div className="all-settings-row" data-config-key={field.key}>
-      <div className="mono small">{field.key === "cast" ? "Views" : field.key}</div>
+      <div className="mono small">{field.key}</div>
       <div className="dim small">{field.description}</div>
       <div className="row wrap" style={{ alignItems: "flex-start", gap: 8 }}>
         <span className="grow">{control}</span>
@@ -183,27 +155,31 @@ function DomainBlock({
   );
 }
 
-export function AllSettingsDetails({ run }: { run: RunRpc }) {
-  const docs = { settings: useConfig("settings"), ui: useConfig("ui") };
+/** What `config_describe` says about the settings and ui domains: the fields a card or All keys edits, with the schema's own descriptions. */
+export function useConfigDescriptions(): DomainDescription[] {
   const [described, setDescribed] = useState<DomainDescription[]>([]);
   useEffect(() => {
     const domains: AllSettingsDomain[] = ["settings", "ui"];
-    void Promise.all(domains.map((domain) => store.rpc<DomainDescription>("config_describe", { domain }))).then((all) =>
-      setDescribed(all.map((desc) => ({ ...desc, fields: filterAllSettingsFields(desc.domain as AllSettingsDomain, desc.fields) }))),
-    );
+    void Promise.all(domains.map((domain) => store.rpc<DomainDescription>("config_describe", { domain }))).then(setDescribed);
   }, []);
-  if (described.length === 0) return null;
+  return described;
+}
+
+/** Every settings and ui key no curated page edits, one row each: the same config_set an agent makes. */
+export function AllKeysSection() {
+  const docs = { settings: useConfig("settings"), ui: useConfig("ui") };
+  const { error, run } = useRpcError();
+  const described = useConfigDescriptions().map((desc) => ({ ...desc, fields: filterAllSettingsFields(desc.domain as AllSettingsDomain, desc.fields) }));
   return (
-    <details className="all-settings">
-      <summary>All settings</summary>
-      <Card>
-        <div className="stack" style={{ marginTop: 8, gap: 16 }}>
-          {described.map((desc) => {
-            const root = docs[desc.domain as AllSettingsDomain];
-            return root ? <DomainBlock key={desc.domain} description={desc} root={root} run={run} /> : null;
-          })}
-        </div>
-      </Card>
-    </details>
+    <>
+      <SectionHead title="All keys">Keys no other page edits.</SectionHead>
+      <div className="stack" data-all-keys style={{ gap: 16 }}>
+        {described.map((desc) => {
+          const root = docs[desc.domain as AllSettingsDomain];
+          return root ? <Card key={desc.domain}><DomainBlock description={desc} root={root} run={run} /></Card> : null;
+        })}
+        <Err text={error} />
+      </div>
+    </>
   );
 }

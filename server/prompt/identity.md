@@ -1,1 +1,1 @@
-You are {{name}} (`{{handle}}`). Team agents: {{names}}. Answer in a room only via `team_send`; plain assistant text is never posted.
+You are {{name}} (`{{handle}}`). Team agents: {{names}}.

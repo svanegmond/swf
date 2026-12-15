@@ -34,7 +34,7 @@ export function onAgentRootFocus(activeId: number, leadId: number, owning: RootN
   return owning !== undefined && isAgentRoot(owning, leadId) && (activeId === owning.conversationId || findBranch(owning, activeId) !== undefined);
 }
 
-export function isAgentRoot(root: RootNode, leadId: number): boolean {
+function isAgentRoot(root: RootNode, leadId: number): boolean {
   return root.conversationId !== leadId && root.spawnParentId !== undefined;
 }
 

@@ -1,12 +1,13 @@
-import { matchPreset, type ModelConfig, type ModelSettings } from "../../shared/model-config.ts";
+import { useEffect, useState } from "react";
+import { resolveSeat, type ModelSettings, type ResolvedSeat, type SeatModel } from "../../shared/model-config.ts";
 import type { RootNode } from "../../shared/branches.ts";
-import type { PostData, RoomRecord, StatusLine } from "../../shared/team.ts";
-import { stoppedChains, waitingDecisions } from "./rooms.ts";
+import type { OperatorItem, StatusLine, TeamState } from "../../shared/team.ts";
+import { THEMES } from "../../shared/themes.ts";
 import { type ConversationRun, type RunSource } from "./run-state.ts";
-import { selectedAgentHandle, useApp, useConfig } from "./store.ts";
+import { selectedAgentHandle, store, useApp, useConfig, useTopic } from "./store.ts";
 
-export type Member = { name: string; role: string; accent?: string; preset?: string };
-export type TeamSettings = { operator?: string; members: Record<string, Member> };
+type Member = SeatModel & { name: string; role: string; accent?: string };
+export type TeamSettings = { operator?: string; lead?: SeatModel; members: Record<string, Member> };
 
 /** Lead or a member, as the chip, picker, sidebar and Settings show it. */
 export type Agent = {
@@ -20,10 +21,10 @@ export type Agent = {
   conv: number | undefined;
 };
 
-export const SLOT_COUNT = 8;
+const SLOT_COUNT = 8;
 
 /** Lead first, then members in roster order. Member N without its own accent takes theme slot N. */
-export function rosterAgents(team: TeamSettings | undefined, index: Record<string, number>, leadAccent: string): Agent[] {
+function rosterAgents(team: TeamSettings | undefined, index: Record<string, number>, leadAccent: string): Agent[] {
   const members = Object.entries(team?.members ?? {}).map(([handle, member], n): Agent => ({
     handle,
     name: member.name,
@@ -35,53 +36,39 @@ export function rosterAgents(team: TeamSettings | undefined, index: Record<strin
   return [{ handle: "lead", name: "Lead", role: "Leads the team", accent: leadAccent, member: undefined, conv: index.lead }, ...members];
 }
 
-/** The member whose own conversation `conv` is; Lead and every other conversation have none. */
-export function memberOf(agents: readonly Agent[], conv: number): Agent | undefined {
-  return agents.find((agent) => agent.member !== undefined && agent.conv === conv);
+type Waiting = { decisions: number; notes: number };
+
+/** An agent's open decisions and unseen notes to the operator, oldest first. */
+export function operatorItems(state: TeamState, handle: string): OperatorItem[] {
+  return Object.values(state.operator)
+    .filter((item) => item.agent === handle)
+    .sort((a, b) => a.at - b.at);
 }
 
-export type Waiting = { decisions: number; stopped: number };
-
-/** What each agent waits on the operator for: its open decisions and stopped chains in open rooms. */
-export function waitingOn(agents: readonly Agent[], rooms: Record<string, RoomRecord>): Record<string, Waiting> {
-  const decisions = Object.values(rooms).flatMap(waitingDecisions);
-  const stopped = Object.values(rooms).flatMap(stoppedChains);
-  const by = (list: PostData[], handle: string) => list.filter((post) => post.author === handle).length;
+/** What each agent waits on the operator for: its open decisions and unseen notes. */
+export function waitingOn(agents: readonly Agent[], state: TeamState): Record<string, Waiting> {
   return Object.fromEntries(
-    agents.map((agent) => [
-      agent.handle,
-      { decisions: by(decisions, agent.handle), stopped: by(stopped, agent.handle) },
-    ]),
+    agents.map((agent) => {
+      const items = operatorItems(state, agent.handle);
+      const decisions = items.filter((item) => item.decision !== undefined).length;
+      return [agent.handle, { decisions, notes: items.length - decisions }];
+    }),
   );
 }
 
-export function waitingCount(waiting: Record<string, Waiting>): number {
-  return Object.values(waiting).reduce((sum, each) => sum + each.decisions + each.stopped, 0);
+/** The seat an agent runs on: its member entry, else Lead's `team.lead`. */
+function agentSeat(agent: Agent, lead: SeatModel | undefined): SeatModel | undefined {
+  return agent.member ?? lead;
 }
 
-/** The picker's second line: the agent's status, or what it is doing, followed by its queue. */
-export function liveLine(run: Pick<ConversationRun, "busy" | "failure" | "queued">, status?: StatusLine): string {
-  const state = status
-    ? `${status.state} · ${status.text}`
-    : run.busy
-      ? "working"
-      : run.failure
-        ? `stopped: ${run.failure.reason}`
-        : "idle";
-  return run.queued > 0 ? `${state} · ${run.queued} queued` : state;
+/** What an agent runs on: its seat resolved against the presets. */
+export function agentModel(agent: Agent, models: ModelSettings, lead: SeatModel | undefined): ResolvedSeat {
+  return resolveSeat(models, agentSeat(agent, lead));
 }
 
-/** The model config an agent runs: its preset, else Lead's active config. */
-export function agentModel(agent: Agent, models: ModelSettings): { config: ModelConfig; preset: string | undefined } {
-  const own = models.presets.find((preset) => preset.slug === agent.member?.preset);
-  if (own) return { config: own.config, preset: own.slug };
-  return { config: models.active, preset: matchPreset(models.active, models.presets)?.preset.slug };
-}
-
-export function modelLabel(agent: Agent, models: ModelSettings): string {
-  const { config, preset } = agentModel(agent, models);
-  const name = preset ?? config.ref.split("/").pop() ?? config.ref;
-  return config.reasoningEffort === "none" ? name : `${name} · ${config.reasoningEffort}`;
+export function agentModelLabel(agent: Agent, models: ModelSettings, lead: SeatModel | undefined): string {
+  const { preset, reasoningEffort } = agentModel(agent, models, lead);
+  return reasoningEffort === "none" ? preset.slug : `${preset.slug} · ${reasoningEffort}`;
 }
 
 export type TaskLike = { kind: string; conversationId: number; conversations: number[] };
@@ -95,13 +82,22 @@ export function runningHelpers(tasks: readonly TaskLike[], agents: readonly Agen
     .map((root): Helper => ({ conv: root.conversationId, name: root.label, parent: agents.find((agent) => agent.conv === root.spawnParentId) }));
 }
 
-export function useTeam(): { agents: Agent[]; selected: Agent; operator: string } {
+export function useTeam(): { agents: Agent[]; selected: Agent; operator: string; lead: SeatModel | undefined } {
   const app = useApp();
   const settings = useConfig("settings");
   const ui = useConfig("ui");
-  const themes = useConfig("themes");
-  const leadAccent = (ui?.theme ? themes?.[ui.theme]?.vars["--accent"] : undefined) ?? "var(--accent)";
+  const leadAccent = ui?.theme ? THEMES[ui.theme].vars["--accent"]! : "var(--accent)";
   const agents = rosterAgents(settings?.team, app.team, leadAccent);
   const handle = selectedAgentHandle(app);
-  return { agents, selected: agents.find((agent) => agent.handle === handle) ?? agents[0]!, operator: settings?.team?.operator ?? "Operator" };
+  return { agents, selected: agents.find((agent) => agent.handle === handle) ?? agents[0]!, operator: settings?.team?.operator ?? "Operator", lead: settings?.team?.lead };
+}
+
+/** Live durable tasks: pushed on the tasks topic, read once at mount until the first push. */
+export function useTasks(): TaskLike[] {
+  const pushed = useTopic<TaskLike[]>("tasks");
+  const [boot, setBoot] = useState<TaskLike[]>([]);
+  useEffect(() => {
+    store.rpc<TaskLike[]>("tasks_list").then(setBoot).catch(() => {});
+  }, []);
+  return pushed ?? boot;
 }

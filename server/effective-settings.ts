@@ -1,19 +1,23 @@
-import { configure, type AgentChange, type ConversationId, type Extension, type ModelRef, type RegistrySnapshot, type Tx } from "@earendil-works/pi-durable";
+import { configure, type AgentChange, type ConversationId, type Extension, type ModelRef, type RegistrySnapshot, type ToolRegistration, type Tx } from "@earendil-works/pi-durable";
+import { findPreset, resolveSeat, type ModelConfig, type ResolvedSeat } from "../shared/model-config.ts";
 import { effortToThinking, type ThinkingLevel } from "../shared/reasoning-effort.ts";
 import type { ConfigStore, Settings } from "./config.ts";
-import type { EnabledProvider } from "../shared/protocol.ts";
+import { DEFAULT_UI } from "./config-schema.ts";
 import { parseModelRef } from "./models.ts";
 import { roster, type TeamAgent } from "./team.ts";
+import { namedTools } from "./tool-offer.ts";
 
 /** A child runs these extensions' prompts and tasks but none of their tools: it cannot delegate, schedule or change the factory. */
 const NO_TOOLS_FOR_CHILDREN = ["factory", "cron", "subagent", "team"];
 
-export type AgentConfig = {
+type AgentConfig = {
   model: ModelRef;
   thinkingLevel: ThinkingLevel;
-  maxTurns: number;
+  maxTurns: number | null;
   cwd: string | null;
   extensions: Extension[];
+  tools: { remove: readonly ToolRegistration[] };
+  modelTools: { add: readonly ToolRegistration[] };
 };
 
 /**
@@ -24,7 +28,7 @@ export class EffectiveSettings {
   readonly store: ConfigStore;
   #settings!: Settings;
 
-  constructor(store: ConfigStore, _enabled: readonly EnabledProvider[] = [], candidate?: Settings) {
+  constructor(store: ConfigStore, candidate?: Settings) {
     this.store = store;
     this.#settings = candidate ?? store.settings();
     if (candidate === undefined) this.store.setMembers(Object.keys(this.#settings.team.members));
@@ -36,7 +40,7 @@ export class EffectiveSettings {
 
   /** Project a candidate without exposing it to readers. */
   candidate(): EffectiveSettings {
-    return new EffectiveSettings(this.store, [], this.store.settings());
+    return new EffectiveSettings(this.store, this.store.settings());
   }
 
   publish(candidate: EffectiveSettings): void {
@@ -46,33 +50,39 @@ export class EffectiveSettings {
 
   /** Whether the installed extension runs for the factory's agents. */
   extensionOn(name: string): boolean {
-    const { extensions, team } = this.#settings;
+    const { extensions } = this.#settings;
     if (name === "factory") return true;
-    if (name === "team") return Object.keys(team.members).length > 0;
     return extensions[name] !== false;
   }
 
-  /** Lead's, or a roster member's, model, extensions, cwd and turn limit. */
+  /** What a seat (`lead` or a member handle) runs on and what its helpers run on: the one resolution of seat model fields. */
+  seat(handle: string): ResolvedSeat {
+    const { models, team } = this.#settings;
+    return resolveSeat(models, handle === "lead" ? team.lead : team.members[handle]);
+  }
+
+  /** Lead's, or a roster member's, model, extensions, cwd and turn limit; every seat gets the same tools. */
   agent(handle: string, registry: RegistrySnapshot): AgentConfig {
-    const preset = this.#settings.team.members[handle]?.preset;
+    const { preset, reasoningEffort } = this.seat(handle);
     return {
-      ...this.#config(preset === undefined ? this.#settings.models.active : this.#preset(preset), registry.installed().filter((extension) => this.extensionOn(extension.name))),
-      maxTurns: this.#settings.maxTurns,
+      ...this.#config({ ref: preset.ref, reasoningEffort }, registry.installed().filter((extension) => this.extensionOn(extension.name))),
+      tools: { remove: namedTools(registry, this.#settings.tools.remove) },
+      modelTools: { add: [] },
+      maxTurns: this.#settings.maxTurns ?? null,
     };
   }
 
   /**
-   * A child's agent: the named preset, else `models.subagent`, else Lead's model; Lead's extension switches; the tools
-   * of those extensions except factory, cron, subagent and team. Tools are stored as a list of names, so a tool added
-   * to the factory later does not reach a child that already exists.
+   * A helper of `seat`: the named preset, else the seat's helpers preset; Lead's extension switches; the tools of those
+   * extensions except factory, cron, subagent and team. Tools are stored as a list of names, so a tool added to the
+   * factory later does not reach a child that already exists.
    */
-  child(registry: RegistrySnapshot, instructions: string, preset?: string, keep: readonly string[] = []): AgentChange {
-    const slug = preset ?? this.#settings.models.subagent;
-    const config = slug === undefined ? this.#settings.models.active : this.#preset(slug);
+  child(registry: RegistrySnapshot, instructions: string, seat: string, preset?: string, keep: readonly string[] = []): AgentChange {
+    const config = preset === undefined ? this.seat(seat).helpers : findPreset(this.#settings.models, preset);
     const extensions = registry.installed().filter((extension) => this.extensionOn(extension.name));
     const keepSet = new Set(keep);
     const remove = NO_TOOLS_FOR_CHILDREN.flatMap((name) => registry.extension(name)?.tools ?? []).filter((tool) => !keepSet.has(tool.name));
-    return { ...this.#config(config, extensions), tools: { remove }, instructions };
+    return { ...this.#config(config, extensions), tools: { remove }, modelTools: { add: namedTools(registry, keep) }, instructions };
   }
 
   configureChild(
@@ -80,10 +90,11 @@ export class EffectiveSettings {
     conversationId: ConversationId,
     registry: RegistrySnapshot,
     instructions: string,
+    seat: string,
     preset?: string,
     keep: readonly string[] = [],
   ): Promise<void> {
-    return configure(tx, conversationId, this.child(registry, instructions, preset, keep));
+    return configure(tx, conversationId, this.child(registry, instructions, seat, preset, keep));
   }
 
   /** Which snippets are switched off, and the working directory project facts are read from. */
@@ -91,27 +102,27 @@ export class EffectiveSettings {
     return { toggles: this.#settings.snippets, cwd: this.#settings.cwd };
   }
 
+  /** The factory's display name for prompts. ui.json is display config the browser edits: a file that fails validation must not stop a prompt being built. */
+  #factoryTitle(): string {
+    try {
+      return this.store.ui().title;
+    } catch {
+      return DEFAULT_UI.title;
+    }
+  }
+
   /** The variables an agent's system prompt is filled with. */
   agentVars(agent: TeamAgent): Record<string, string> {
     return {
       ...agent,
-      factory: this.store.ui().title,
+      factory: this.#factoryTitle(),
       operator: this.#settings.team.operator ?? "Operator",
       names: roster(this.#settings).map((entry) => `\`${entry.handle}\` ${entry.name}`).join(", "),
-      roster: roster(this.#settings).map((entry) => `- \`${entry.handle}\`: ${entry.role}.${entry.handle === agent.handle ? " This is you." : ""}`).join("\n"),
+      roster: roster(this.#settings).map((entry) => `- \`${entry.handle}\`: ${entry.role.replace(/[.\s]+$/, "")}.${entry.handle === agent.handle ? " This is you." : ""}`).join("\n"),
     };
   }
 
-  #preset(slug: string): Settings["models"]["active"] {
-    const found = this.#settings.models.presets.find((entry) => entry.slug === slug);
-    if (!found) {
-      const known = this.#settings.models.presets.map((entry) => entry.slug);
-      throw new Error(`no preset "${slug}"; presets: ${known.join(", ") || "none (omit preset to use the root's model)"}`);
-    }
-    return found.config;
-  }
-
-  #config(config: Settings["models"]["active"], extensions: Extension[]): Omit<AgentConfig, "maxTurns"> {
+  #config(config: ModelConfig, extensions: Extension[]): Omit<AgentConfig, "maxTurns" | "tools" | "modelTools"> {
     return { model: parseModelRef(config.ref), thinkingLevel: effortToThinking(config.reasoningEffort), cwd: this.#settings.cwd ?? null, extensions };
   }
 }

@@ -45,6 +45,12 @@ const PATHS: Record<string, string | string[]> = {
   compact: "M4 6h16M6.5 12h11M9 18h6",
 };
 
+/** A collection's icon: a name from this file, else the declared emoji (or its first character). */
+export function CollectionIcon({ name, size }: { name: string; size?: number }) {
+  if (Object.hasOwn(PATHS, name)) return <Icon name={name} size={size} />;
+  return <span className="icon-emoji" aria-hidden="true" style={size ? { fontSize: size - 2 } : undefined}>{[...name][0] ?? "•"}</span>;
+}
+
 export function Icon({ name, size }: { name: string; size?: number }) {
   const raw = PATHS[name] ?? PATHS.spark;
   const paths = Array.isArray(raw) ? raw : [raw];
@@ -53,6 +59,22 @@ export function Icon({ name, size }: { name: string; size?: number }) {
       {paths.map((d) => (
         <path key={d} d={d} />
       ))}
+    </svg>
+  );
+}
+
+/** The factory's mark: a hand-drawn sawtooth-roof factory in the accent tile, strokes in the on-accent colour. */
+export function FactoryMark() {
+  return (
+    <svg className="logo" viewBox="0 0 24 24" aria-hidden="true">
+      <g transform="translate(2.6 2.6) scale(0.78)" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M3.1 20.6 L2.9 11.9 L8.3 8.4 L8.2 11.8 L13.5 8.3 L13.4 11.7 L18.7 8.2 L18.8 11.6 L21 11.4 L21.1 20.7 Z" />
+        <path d="M5 10.6 L4.9 4.5 L7 4.4 L7.1 9.3" />
+        <path d="M9 3.6 C10 2.4 11.3 3.6 12.3 2.3" />
+        <path d="M9.9 20.5 L9.8 16.6 L13.2 16.4 L13.3 20.6" />
+        <path d="M16.1 15.4 L18.2 15.3" />
+        <path d="M5.4 15.5 L7.1 15.6" />
+      </g>
     </svg>
   );
 }

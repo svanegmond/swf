@@ -10,6 +10,8 @@ export type BranchArgs = { conv?: ConversationId } & (
 );
 
 export type BranchResult = { conv: ConversationId };
+/** `conv` is the seat's new mainline; `previous` is the conversation it replaced, now an archived edit branch of `conv`. */
+export type RewriteResult = { conv: ConversationId; previous: ConversationId; handle: string };
 type BranchKind = BranchArgs["kind"];
 
 export type SendArgs = { conv?: ConversationId; nonce?: string; answer: string; note?: string };
@@ -40,7 +42,6 @@ export type BranchNode = NodeCommon &
   Readonly<{
     kind: BranchKind;
     anchor: EntryId;
-    /** Durable parent, else logicalSource. */
     source: ConversationId;
     prompt: EntryId;
     /** Text of the source entry at `anchor`. */

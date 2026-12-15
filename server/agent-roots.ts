@@ -32,7 +32,7 @@ export const AgentRoots = defineDoc<Record<string, AgentRootRecord>>({
 
 const LABEL_MAX = 42;
 
-export function labelFromTask(text: string): string {
+function labelFromTask(text: string): string {
   const flat = text.replace(/\s+/g, " ").trim();
   if (flat.length === 0) return "untitled";
   const first = flat.split(/\n/)[0] ?? flat;
@@ -72,7 +72,7 @@ export async function spawnAnchorOnLead(
   }
 }
 
-export type SpawnAnchor = Awaited<ReturnType<typeof spawnAnchorOnLead>>;
+type SpawnAnchor = Awaited<ReturnType<typeof spawnAnchorOnLead>>;
 
 /** `anchor` comes from spawnAnchorOnLead, read before the transaction's first table write. */
 export async function registerAgentRoot(
@@ -103,21 +103,6 @@ export async function agentRootOf(tx: Tx, id: ConversationId): Promise<AgentRoot
   return (await tx.doc(AgentRoots))[String(id)];
 }
 
-const CRON_ADMIT_TASK = "swf.cron-admit";
-
-/** Drops agent-root rows for cron admit child conversations; idempotent across startups. */
-export async function purgeCronAgentRoots(tx: Tx): Promise<void> {
-  const table = await tx.doc(AgentRoots);
-  for (const key of Object.keys(table)) {
-    const id = Number(key) as ConversationId;
-    const conv = await tx.conversation(id);
-    const taskId = conv?.owner?.taskId;
-    if (taskId === undefined) continue;
-    const task = await tx.task(taskId);
-    if (task?.kind === CRON_ADMIT_TASK) delete table[key];
-  }
-}
-
 export async function archiveAgentRoot(tx: Tx, id: ConversationId, archived: boolean): Promise<boolean> {
   const table = await tx.doc(AgentRoots);
   const row = table[String(id)];
@@ -130,7 +115,6 @@ export async function archiveAgentRoot(tx: Tx, id: ConversationId, archived: boo
 export async function ensureAgentRootsDoc(harness: Harness): Promise<void> {
   await harness.commit(async (tx) => {
     await tx.doc(AgentRoots);
-    await purgeCronAgentRoots(tx);
   }, BACKGROUND_CONTEXT);
 }
 

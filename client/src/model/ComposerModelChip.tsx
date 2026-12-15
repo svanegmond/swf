@@ -1,53 +1,44 @@
 import { useRef, useState } from "react";
 import { allowedEfforts } from "../../../shared/catalog-filter.ts";
-import { appliedPreset, chatModel } from "../../../shared/model-config.ts";
 import { uiState } from "../uistate.ts";
 import { Icon } from "../ui.tsx";
+import { agentModel, useTeam } from "../team.ts";
 import { openBrowse } from "./browse-state.ts";
-import { useCatalog } from "./catalog.ts";
-import { EffortOptions } from "./EffortOptions.tsx";
+import { modelLabel, useCatalog } from "./catalog.ts";
+import { EffortSegments } from "./EffortSegments.tsx";
 import { Floating, MenuList, usePointerTip } from "./floating.tsx";
-import { shortName, tokens } from "./format.ts";
 import { ModelTip } from "./ModelFacts.tsx";
-import { applyActiveConfig, applyPresetToActive, restoreChatModel, useModelSettings } from "./model-settings.ts";
+import { saveEffortToPreset, seatKeyOf, setSeatEffort, setSeatPreset, useModelSettings } from "./model-settings.ts";
 
 /**
- * The active model config in the composer: hover for the model's facts, click for reasoning, the presets in Settings
- * order, and Browse models…. It names the matching preset when there is one; an effort that differs from that preset shows in the accent.
+ * The model of the agent you are talking to, in the composer. Its menu writes that agent's seat, so a change lasts for
+ * every conversation of the agent: a preset, then an effort; an effort other than the preset's is an override, shown
+ * in the accent, with Reset and Save to <preset>. Picking a preset puts the seat on it at its own effort: on the preset
+ * it already runs, that clears the override, as Reset does.
  */
 export function ComposerModelChip() {
   const models = useModelSettings();
+  const { selected, lead } = useTeam();
   const catalog = useCatalog();
   const chip = useRef<HTMLButtonElement>(null);
-  const reasoningItem = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const [flyout, setFlyout] = useState(false);
   const [error, setError] = useState("");
-  const active = models?.active;
-  const row = active ? catalog.byRef.get(active.ref) : undefined;
-  const { handlers, tip } = usePointerTip(() => (active ? <ModelTip modelRef={active.ref} row={row} effort={active.reasoningEffort} /> : null), !open);
-  if (!models || !active) return null;
+  const resolved = models && models.presets.length > 0 ? agentModel(selected, models, lead) : undefined;
+  const row = resolved ? catalog.byRef.get(resolved.preset.ref) : undefined;
+  const { handlers, tip } = usePointerTip(() => (resolved ? <ModelTip modelRef={resolved.preset.ref} row={row} effort={resolved.reasoningEffort} /> : null), !open);
+  if (!models || !resolved) return null;
 
-  const match = appliedPreset(models);
-  const efforts = allowedEfforts(row);
+  const { preset, reasoningEffort } = resolved;
+  const key = seatKeyOf(selected);
+  const seat = selected.member ?? lead;
+  const overridden = reasoningEffort !== preset.reasoningEffort;
   const missing = catalog.rows !== null && !row;
-  const close = () => {
-    setFlyout(false);
-    setOpen(false);
+  const run = (work: Promise<unknown>) => {
+    setError("");
+    work.catch((e: Error) => setError(e.message));
   };
-  const chat = chatModel(models);
-  const onChat = models.activePreset === undefined;
-  const applyPreset = (preset: (typeof models.presets)[number]) => {
-    close();
-    applyPresetToActive(models, preset).catch((e: Error) => setError(e.message));
-  };
-  const applyEffort = (next: typeof active) => {
-    close();
-    applyActiveConfig(models, next).catch((e: Error) => setError(e.message));
-  };
-  const effortShown = active.reasoningEffort !== "none" && (!match || match.effortDiffers);
   const go = (action: () => void) => () => {
-    close();
+    setOpen(false);
     action();
   };
 
@@ -62,16 +53,15 @@ export function ComposerModelChip() {
         aria-expanded={open}
         onClick={() => {
           setError("");
-          setFlyout(false);
           setOpen(!open);
         }}
         {...handlers}
       >
-        <span className={match ? "mono" : undefined}>{match ? match.preset.slug : shortName(row, active.ref)}</span>
-        {effortShown ? (
+        <span className="mono">{preset.slug}</span>
+        {reasoningEffort !== "none" && overridden ? (
           <>
             <span className="dim">·</span>
-            <span className={match?.effortDiffers ? "differs" : undefined}>{active.reasoningEffort}</span>
+            <span className="differs">{reasoningEffort}</span>
           </>
         ) : null}
         {missing ? <span className="dim">· not in catalog</span> : null}
@@ -80,97 +70,42 @@ export function ComposerModelChip() {
       {tip}
       {error ? <span className="small err-text">{error}</span> : null}
       {open && chip.current ? (
-        <Floating anchor={chip.current} placement="above" onClose={close} className="chip-menu" label="Model">
-          <MenuList label="Model">
-            <div className="menu-row">
-              <span className="grow">Context</span>
-              <span className="dim">{tokens(row?.contextLength ?? null) || "unknown"}</span>
-            </div>
-            {efforts.length > 0 ? (
-              <button
-                ref={reasoningItem}
-                type="button"
-                role="menuitem"
-                className="menu-item"
-                data-action="reasoning"
-                aria-haspopup="menu"
-                aria-expanded={flyout}
-                onClick={() => setFlyout(!flyout)}
-                onKeyDown={(event) => event.key === "ArrowRight" && setFlyout(true)}
-              >
-                <span className="grow">Reasoning</span>
-                <span className={match?.effortDiffers ? "differs" : "dim"}>{active.reasoningEffort}</span>
-                <Icon name="chevron" size={12} />
-              </button>
-            ) : null}
-            <div className="menu-sep" />
-            <button
-              type="button"
-              role="menuitemradio"
-              aria-checked={onChat}
-              className="menu-item"
-              data-action="chat-model"
-              onClick={() => {
-                close();
-                restoreChatModel(models).catch((e: Error) => setError(e.message));
-              }}
-            >
-              <span className="menu-mark">{onChat ? <Icon name="check" size={12} /> : ""}</span>
-              <span className="grow">Chat model</span>
-              <span className="dim small">
-                {shortName(catalog.byRef.get(chat.ref), chat.ref)}
-                {chat.reasoningEffort !== "none" ? ` · ${chat.reasoningEffort}` : ""}
-              </span>
-            </button>
-            {models.presets.length === 0 ? (
-              <button type="button" role="menuitem" className="menu-item dim" data-action="no-presets" onClick={go(() => openBrowse({ kind: "new-preset" }))}>
-                <span className="menu-mark" aria-hidden="true" />
-                <span className="grow">No presets yet</span>
-              </button>
-            ) : null}
-            {models.presets.map((preset) => {
-              const isMatch = models.activePreset === preset.slug;
+        <Floating anchor={chip.current} placement="above" onClose={() => setOpen(false)} className="chip-menu" label="Model">
+          <MenuList label={`${selected.name} runs on`}>
+            <div className="menu-head" data-seat={key}>{selected.name} runs on</div>
+            {models.presets.map((entry, index) => {
+              const current = entry.slug === preset.slug;
               return (
-                <button
-                  key={preset.slug}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={isMatch && !match?.effortDiffers}
-                  className="menu-item"
-                  data-preset={preset.slug}
-                  onClick={() => applyPreset(preset)}
-                >
-                  <span className="menu-mark">{isMatch && !(match?.effortDiffers ?? false) ? <Icon name="check" size={12} /> : ""}</span>
-                  <span className={isMatch && (match?.effortDiffers ?? false) ? "mono grow differs" : "mono grow"} title={preset.slug}>{preset.slug}</span>
-                  <span className="dim small">
-                    {shortName(catalog.byRef.get(preset.config.ref), preset.config.ref)}
-                    {preset.config.reasoningEffort !== "none" ? ` · ${preset.config.reasoningEffort}` : ""}
-                  </span>
+                <button key={entry.slug} type="button" role="menuitemradio" aria-checked={current} className="menu-item" data-preset={entry.slug} onClick={() => run(current ? (overridden ? setSeatEffort(key, seat, preset, preset.reasoningEffort) : Promise.resolve()) : setSeatPreset(key, seat, entry.slug))}>
+                  <span className="menu-mark">{current ? <Icon name="check" size={12} /> : ""}</span>
+                  <span className="mono grow" title={entry.slug}>{entry.slug}</span>
+                  <span className="dim small">{modelLabel(catalog, entry.ref)}</span>
+                  {index === 0 ? <span className="pill">default</span> : null}
                 </button>
               );
             })}
             <div className="menu-sep" />
-            <button type="button" role="menuitem" className="menu-item" data-action="browse-models" onClick={go(() => openBrowse({ kind: "active" }))}>
-              <span className="grow">Browse models…</span>
+            <div className="menu-row" data-row="effort">
+              <span className="grow">Effort</span>
+              <EffortSegments efforts={allowedEfforts(row)} current={reasoningEffort} presetEffort={preset.reasoningEffort} label={`${selected.name}'s reasoning effort`} onPick={(effort) => run(setSeatEffort(key, seat, preset, effort))} />
+            </div>
+            {overridden ? (
+              <div className="menu-row" data-row="override">
+                <span className="grow small dim">
+                  {preset.slug} says <b>{preset.reasoningEffort}</b>; {selected.name} runs <span className="differs">{reasoningEffort}</span>
+                </span>
+                <button type="button" className="btn sm" data-action="effort-reset" onClick={() => run(setSeatEffort(key, seat, preset, preset.reasoningEffort))}>Reset</button>
+                <button type="button" className="btn sm" data-action="effort-save" onClick={() => run(saveEffortToPreset(models, key, seat, preset, reasoningEffort))}>Save to {preset.slug}</button>
+              </div>
+            ) : null}
+            <div className="menu-sep" />
+            <button type="button" role="menuitem" className="menu-item" data-action="new-preset" onClick={go(() => openBrowse({ kind: "new-preset" }))}>
+              <span className="grow">New preset from a model…</span>
             </button>
             <button type="button" role="menuitem" className="menu-item" data-action="manage-presets" onClick={go(() => uiState.openSettings("model"))}>
-              <span className="grow">Manage presets…</span>
+              <span className="grow">Manage presets and seats…</span>
             </button>
           </MenuList>
-        </Floating>
-      ) : null}
-      {open && flyout && reasoningItem.current ? (
-        <Floating anchor={reasoningItem.current} placement="right" onClose={() => setFlyout(false)} className="flyout" label="Reasoning effort">
-          <EffortOptions
-            efforts={efforts}
-            current={active.reasoningEffort}
-            presetEffort={match?.preset.config.reasoningEffort}
-            onPick={(reasoningEffort) => applyEffort({ ...active, reasoningEffort })}
-            onBack={() => {
-              setFlyout(false);
-              reasoningItem.current?.focus();
-            }}
-          />
         </Floating>
       ) : null}
     </>

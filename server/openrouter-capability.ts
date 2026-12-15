@@ -91,7 +91,7 @@ export function buildCatalogIndex(entries: readonly OpenRouterWireModel[]): Read
   return new Map(entries.map((entry) => [`openrouter/${entry.id}`, wireEntryToCatalogRow(entry, target(entry))] as const));
 }
 
-export type PiModelSummary = {
+type PiModelSummary = {
   provider: string;
   id: string;
   name: string;
@@ -107,7 +107,7 @@ export type PiModelSummary = {
 const HARNESS_EFFORTS = ["none", "low", "high", "max"];
 
 /** A row for a model the OpenRouter index does not cover (Anthropic, OpenAI, Codex direct): what pi-ai knows, nothing guessed. */
-export function catalogRowFromPiModel(model: PiModelSummary): CatalogRow {
+function catalogRowFromPiModel(model: PiModelSummary): CatalogRow {
   const pricing = model.cost
     ? { prompt: model.cost.input / 1_000_000, completion: model.cost.output / 1_000_000, cacheRead: model.cost.cacheRead ? model.cost.cacheRead / 1_000_000 : null, webSearch: null, longPrompt: null }
     : null;

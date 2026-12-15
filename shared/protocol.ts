@@ -1,13 +1,14 @@
 /** Wire protocol between the browser and the server. JSON text frames over one WebSocket at /ws. */
 
 import type { BranchTree } from "./branches.ts";
+import type { CollectionsPush } from "./collections.ts";
 import type { CompactionPolicy, ConfigPush, CronJob } from "./config-types.ts";
 import type { TeamState } from "./team.ts";
 
 /** Why the server refused an RPC, when the client acts on it. */
-export type RpcErrorCode = "extension-off" | "read-only";
+export type RpcErrorCode = "extension-off";
 
-export type WireOp = readonly unknown[];
+type WireOp = readonly unknown[];
 
 /** One block in a resolved user message the model can see. */
 export type UserSubmitPart =
@@ -77,33 +78,24 @@ export type ClientMessage =
   /** `conv` defaults to the factory root. */
   | { t: "submit"; content: SubmitWireContent; whenBusy?: "steer" | "followUp"; conv?: number }
   | { t: "abort"; conv?: number }
-  /** Stop and send now: abort the run (withdrawing queued inputs), mark its unanswered input stopped, then submit. */
-  | { t: "interrupt"; content: SubmitWireContent; conv?: number }
   | { t: "continue"; conv?: number }
   | { t: "dismiss-failure"; taskId: number; conv?: number }
-  | { t: "rpc"; id: number; method: string; params?: unknown }
-  | TermClientMessage;
-
-export type TermClientMessage =
-  | { t: "term.open"; cols: number; rows: number }
-  | { t: "term.input"; data: string }
-  | { t: "term.resize"; cols: number; rows: number }
-  | { t: "term.close" };
-
-export type TermServerMessage =
-  | { t: "term.ready"; pid: number; cwd: string; cols: number; rows: number; backlog: string; generation: number; restarted: boolean }
-  | { t: "term.data"; data: string }
-  | { t: "term.exit"; code: number | null; pid: number; generation: number }
-  | { t: "term.error"; message: string };
+  | { t: "rpc"; id: number; method: string; params?: unknown };
 
 /** Where a provider's credential came from: the egress router's grant, a stored OAuth login, or the SWF_INFERENCE_API_KEY direct key. */
-export type ProviderSource = "router" | "login" | "key";
+type ProviderSource = "router" | "login" | "key";
 /** One record per provider the factory serves. Shipped on WebSocket hello after reconnect and on factory_status RPC; inference mounts update without a client push. */
 export type EnabledProvider = { readonly provider: string; readonly source: ProviderSource };
 
+/**
+ * Who a shell token's calls run as, on its connection's hello. `conv`: the seat whose rights apply; `handle`: that seat's
+ * team handle, when it is Lead's or a member's own conversation; `via`: the helper conversation the calls act on, when the
+ * token is a helper's (it never speaks for the seat).
+ */
+export type ShellCaller = { conv: number; handle?: string; via?: number };
+
 export type ServerMessage =
-  | { t: "hello"; rootId: number; bootedAt: number; providers: readonly EnabledProvider[] }
-  | TermServerMessage
+  | { t: "hello"; rootId: number; bootedAt: number; providers: readonly EnabledProvider[]; as?: ShellCaller }
   /** The first ops of a watch are [["r", view]]; later ones patch it. Apply with chord's applyImmutable. */
   | { t: "ops"; conv: number; ops: WireOp[] }
   | { t: "rpc"; id: number; ok: true; result: unknown }
@@ -111,7 +103,7 @@ export type ServerMessage =
   /** Server-initiated state: pages, config domains, status. */
   | { t: "push"; topic: string; data: unknown };
 
-export type PromptLayerKind = "base" | "agent" | "snippet" | "skills" | "extension" | "conversation" | "project";
+type PromptLayerKind = "base" | "agent" | "snippet" | "skills" | "extension" | "conversation" | "project";
 
 export type PromptLayerSummary = {
   name: string;
@@ -130,7 +122,13 @@ export type PromptLayer = PromptLayerSummary & {
 
 export type AgentPromptLayers = { handle: string; layers: PromptLayer[] };
 
-export type AgentPromptInventory = { handle: string; layers: PromptLayerSummary[] };
+/** A tool a request offers: its name, description and JSON-schema parameters, in characters. */
+export type PromptToolSize = { name: string; descriptionChars: number; schemaChars: number };
+
+/** What one request of this agent carries: prompt layers plus tool declarations, in characters and estimated tokens (chars over four). */
+type PromptTotals = { layerChars: number; toolChars: number; chars: number; tokens: number };
+
+export type AgentPromptInventory = { handle: string; layers: PromptLayerSummary[]; tools?: PromptToolSize[]; totals?: PromptTotals };
 
 export type PromptLayerMutation = { handle: string; name: string; layer: PromptLayerSummary };
 
@@ -147,7 +145,7 @@ export type PageListEntry =
 
 export type PageIndexRow = { path: string; mtimeMs: number; size: number };
 
-export type PageListDrill = { entries: PageListEntry[]; truncated?: boolean };
+export type PageListSubtree = { entries: PageListEntry[]; truncated?: boolean };
 
 export type PageListIndex = { pages: PageIndexRow[]; truncated?: boolean };
 
@@ -162,7 +160,7 @@ export type WorkspaceEntry = {
 export type WorkspaceList = { entries: WorkspaceEntry[]; truncated?: boolean };
 
 export type WorkspaceText = { path: string; content: string; mtimeMs: number; encoding: "utf8" };
-export type WorkspaceBinary = { path: string; binary: true; mtimeMs: number; size: number };
+type WorkspaceBinary = { path: string; binary: true; mtimeMs: number; size: number };
 export type WorkspaceRead = WorkspaceText | WorkspaceBinary;
 
 /** One path from `git status --porcelain`. `status` is the two-character XY code. */
@@ -222,7 +220,7 @@ export type SurfaceLeaf =
   | { readonly kind: "status"; readonly label: string; readonly tone: SurfaceTone; readonly detail?: string }
   | { readonly kind: "callout"; readonly tone: SurfaceTone; readonly title?: string; readonly markdown: string };
 
-export type SurfaceSection = {
+type SurfaceSection = {
   readonly kind: "section";
   readonly title: string;
   readonly blocks: readonly SurfaceLeaf[];
@@ -244,7 +242,7 @@ export type AgentSurfacePush = {
   readonly blocks: readonly SurfaceBlock[];
 };
 
-export type TaskRow = {
+type TaskRow = {
   id: number;
   kind: string;
   label: string;
@@ -271,7 +269,7 @@ export type ContextInfo = {
   compacting: boolean;
 };
 
-export type HarnessExtensionInfo = {
+type HarnessExtensionInfo = {
   name: string;
   title: string;
   description: string;
@@ -308,6 +306,8 @@ export type CronStatusJob = Partial<CronJob> & {
 export type CronStatus = {
   schedulerTasks?: number;
   problem?: string;
+  /** IANA zone the scheduler evaluates cron and at in */
+  timeZone?: string;
   jobs?: CronStatusJob[];
 };
 
@@ -317,10 +317,10 @@ export type TopicMap = {
   team: TeamState;
   tasks: TaskRow[];
   [AGENT_SURFACE_TOPIC]: AgentSurfacePush;
+  collections: CollectionsPush;
   [FOCUS_TOPIC]: FocusPushSelection;
   "config:settings": ConfigPush<"settings">;
   "config:cron": ConfigPush<"cron">;
-  "config:themes": ConfigPush<"themes">;
   "config:ui": ConfigPush<"ui">;
 };
 
@@ -328,30 +328,6 @@ export type KnownTopic = keyof TopicMap;
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-const TERM_INPUT_MAX = 1_000_000;
-
-function isGridInt(value: unknown, max: number): value is number {
-  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= max;
-}
-
-export function parseTermClient(value: unknown): TermClientMessage | undefined {
-  if (!isRecord(value) || typeof value.t !== "string") return undefined;
-  if (value.t === "term.close") return { t: "term.close" };
-  if (value.t === "term.input") {
-    if (typeof value.data !== "string" || value.data.length > TERM_INPUT_MAX) return undefined;
-    return { t: "term.input", data: value.data };
-  }
-  if (value.t === "term.open" || value.t === "term.resize") {
-    if (!isGridInt(value.cols, 1000) || !isGridInt(value.rows, 400)) return undefined;
-    return { t: value.t, cols: value.cols, rows: value.rows };
-  }
-  return undefined;
-}
-
-export function isTermClientTopic(value: unknown): boolean {
-  return isRecord(value) && typeof value.t === "string" && value.t.startsWith("term.");
 }
 
 function isSurfaceTone(value: unknown): value is SurfaceTone {
@@ -406,7 +382,7 @@ function parseLeaf(value: Record<string, unknown>): SurfaceLeaf | undefined {
   return undefined;
 }
 
-function parseBlock(value: unknown): SurfaceBlock | undefined {
+export function parseBlock(value: unknown): SurfaceBlock | undefined {
   if (!isRecord(value)) return undefined;
   if (value.kind !== "section") return parseLeaf(value);
   if (!hasOnly(value, ["kind", "title", "blocks"])) return undefined;

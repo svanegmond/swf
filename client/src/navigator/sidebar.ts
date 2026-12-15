@@ -2,14 +2,14 @@ import type { SidebarModeId } from "../../../shared/ui-ids.ts";
 import type { TreeScope } from "./scope.ts";
 
 export const SIDEBAR_MODES = {
-  pages: { label: "Pages", scope: "pages" },
-  files: { label: "Files", scope: "files" },
-  changed: { label: "Changed", scope: undefined },
+  pages: { label: "pages", scope: "pages" },
+  files: { label: "files", scope: "files" },
+  changed: { label: "changed", scope: undefined },
 } as const satisfies Record<SidebarModeId, { label: string; scope: TreeScope | undefined }>;
 
-export type SidebarMode = SidebarModeId;
+type SidebarMode = SidebarModeId;
 
-export type SidebarConfig = { modes?: readonly SidebarMode[]; default?: string };
+type SidebarConfig = { modes?: readonly SidebarMode[]; default?: string };
 
 const DEFAULT_MODES: readonly SidebarMode[] = ["pages", "files"];
 

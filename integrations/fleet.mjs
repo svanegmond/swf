@@ -1,11 +1,14 @@
 // Dial other factories over their browser route: JSON-RPC on /ws, one socket per call.
-// A timer keeps pages/fleet.surface.json current with no model turn.
+// A timer keeps pages/fleet.surface.json current with no model turn, and marks the ui.nav pill named "Fleet" (when there is one) through bar_mark.
 // The bearer is a named credential (sdk.host.credentials), never a settings value.
 const LIST_MS = 3_000;
 const CALL_MS = 15_000;
 const BOARD_PATH = "pages/fleet.surface.json";
 const FIRST_POLL_MS = 10_000;
 const DEFAULT_POLL_MINUTES = 15;
+const PILL = "Fleet";
+const PILL_MAX_PILLS = 3;
+const PILL_MAX_TEXT = 24;
 
 const textOf = (error) => (error instanceof Error ? error.message : String(error));
 const scrub = (text, secret) => (secret ? text.split(secret).join("[redacted]") : text);
@@ -97,6 +100,7 @@ export default (sdk) => {
       return { ...entry, error: scrub(textOf(error), secret) };
     }
   };
+  const pollMinutes = () => sdk.host.store.settings().extensionSettings?.fleet?.pollMinutes ?? DEFAULT_POLL_MINUTES;
   const listTargets = () => Promise.all(rows().map(probe));
   const faultsOf = (entry) => Object.entries(entry.problems ?? {}).filter(([, text]) => text).map(([name]) => name);
   const toneOf = (entry) => {
@@ -127,9 +131,30 @@ export default (sdk) => {
       })),
     ],
   });
+  const pillText = (id, what) => `${id.slice(0, PILL_MAX_TEXT - what.length - 1).replace(/[-_]+$/, "")} ${what}`;
+  // What the pill says: a tone for the worst target, a count of targets needing a look, and one sub-pill each for the first few. All quiet clears it.
+  const markOf = (entries) => {
+    const bad = entries.filter((entry) => toneOf(entry) !== "success");
+    if (bad.length === 0) return {};
+    const pills = bad.slice(0, PILL_MAX_PILLS).map((entry) => ({
+      text: pillText(entry.id, !entry.ok ? "down" : entry.recentReportsCount > 0 ? `${entry.recentReportsCount} faults` : "problems"),
+      tone: toneOf(entry),
+    }));
+    return { tone: bad.some((entry) => !entry.ok) ? "danger" : "accent", count: bad.length, pills };
+  };
+  // A mark that outlives its poller would lie, so it expires after two missed polls. A factory with no Fleet pill is normal: nothing to mark.
+  const markPill = async (entries) => {
+    const minutes = Math.max(pollMinutes(), DEFAULT_POLL_MINUTES);
+    try {
+      await sdk.host.call("bar_mark", { id: PILL, ...markOf(entries), ttlSeconds: minutes * 120 });
+    } catch (error) {
+      if (!/no top-bar pill/.test(textOf(error))) console.error(`[fleet] pill mark failed: ${textOf(error)}`);
+    }
+  };
   const refreshBoard = async () => {
     const entries = await listTargets();
     if (entries.length === 0) return { written: false, path: BOARD_PATH, targets: 0 };
+    await markPill(entries);
     const text = `${JSON.stringify(boardOf(entries), null, 2)}\n`;
     let current;
     try {
@@ -156,7 +181,6 @@ export default (sdk) => {
     run: refreshBoard,
   });
   let timer;
-  const pollMinutes = () => sdk.host.store.settings().extensionSettings?.fleet?.pollMinutes ?? DEFAULT_POLL_MINUTES;
   const tick = async () => {
     const minutes = pollMinutes();
     try {

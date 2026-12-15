@@ -3,7 +3,7 @@
 // Anthropic-skin bodies wrap the same error as { type: "error", error: { type, message, error_type } }.
 // `error_type` is the field OpenRouter says to rely on across skins.
 
-export type ProviderError = {
+type ProviderError = {
   code?: number;
   errorType?: string;
   providerCode?: string;
@@ -16,7 +16,7 @@ const PREFIXED = /^(?:error:\s*)?(\d{3}):?\s+/;
 const MAX = 400;
 const LINES = 3;
 
-export function parseProviderError(detail: string): ProviderError | undefined {
+function parseProviderError(detail: string): ProviderError | undefined {
   const prefix = PREFIXED.exec(detail);
   const prefixCode = prefix ? Number(prefix[1]) : undefined;
   const payload = parseJson(prefix ? detail.slice(prefix[0].length) : detail);
@@ -42,7 +42,21 @@ export function failureSummary(detail: string): string {
     const label = [parsed.code, parsed.errorType].filter((part) => part !== undefined).join(" ");
     return bound(label ? `error: ${label}: ${parsed.message}` : parsed.message);
   }
+  const page = htmlSummary(detail);
+  if (page !== undefined) return bound(page);
   return bound(leadingLines(detail));
+}
+
+/** A proxy's error page ("502 <html><head><title>502 Bad Gateway</title>…"): its title or first heading, not the tags. */
+function htmlSummary(detail: string): string | undefined {
+  const prefix = PREFIXED.exec(detail);
+  const body = prefix ? detail.slice(prefix[0].length) : detail;
+  if (!/^\s*<(?:!doctype|html|head|body)\b/i.test(body)) return undefined;
+  const heading = /<title[^>]*>([^<]*)</i.exec(body)?.[1] ?? /<h1[^>]*>([^<]*)</i.exec(body)?.[1];
+  const text = (heading ?? body.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
+  if (text === "") return undefined;
+  const code = prefix?.[1];
+  return `error: ${code !== undefined && !text.startsWith(code) ? `${code} ` : ""}${text}`;
 }
 
 function parseJson(text: string): unknown {

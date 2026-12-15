@@ -1,5 +1,10 @@
-// Remote MCP servers are configured per factory. This module runs in the factory data directory,
-// so it cannot import the server package directly.
+// One catalog of remote Streamable HTTP MCP servers.
+// The client lives in the server package (sdk.remoteMcp). This file is copied into a factory
+// data directory, so it cannot import @earendil-works/pi-mcp.
+//
+// Add a row under extensionSettings.mcp.servers (url, Authorization credential or env, optional
+// expose and deny). Store the header value in SWF_CREDENTIALS_FILE via Settings → Tools → Connect,
+// then factory_reload when expose changes. Do not put bearer values in the settings file.
 const TIMEOUT_MS = 10_000;
 
 const within = async (work) => {
@@ -157,7 +162,7 @@ export default async (sdk) => {
   };
 
   sdk.host.operation({
-    name: "mcp_connect",
+    name: "remote_mcp_connect",
     description:
       "Connect one remote MCP row: initialize, list its tools, and report the tool, exposed and denied counts or the exact error.",
     args: {
@@ -187,6 +192,7 @@ export default async (sdk) => {
     title: "Remote MCP",
     description: "Search, describe, and call tools on Streamable HTTP MCP servers from extensionSettings.mcp.servers, plus each row's exposed tools.",
     settings: sdk.remoteMcp.settingsSchema,
+    settingsProblem: sdk.remoteMcp.settingsProblem,
     extension: sdk.defineExtension({ name: "mcp", tools: [...wrappers, ...exposed], sections }),
   };
 };

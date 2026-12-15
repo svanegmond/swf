@@ -46,7 +46,7 @@ Run the router as a separate project. In its console, create an egressor and gra
 - `SWF_EGRESS_URL` is the router origin, such as `http://127.0.0.1:8888`.
 - `SWF_EGRESS_KEY` is the egressor key shown once by the router.
 
-SWF loads grants at startup and refreshes them while it runs. A missing or wrong key stops startup. The router answers that case with HTTP 407. Google integrations use the router. See the [egress-router quick start](https://github.com/svanegmond/egress-router#quick-start).
+Set both or neither. SWF loads grants at startup and refreshes them while it runs. A missing or wrong key stops startup. The router answers that case with HTTP 401, 403, or 407. Google integrations use the router. See the [egress-router quick start](https://github.com/svanegmond/egress-router#quick-start).
 
 ## Add integrations
 

@@ -1,9 +1,12 @@
 import { BRANCH_SEND_KIND, branchesOf } from "../../../../shared/branches.ts";
+import { ANSWER_ENTRY, type AnswerData } from "../../../../shared/team.ts";
 import { useBranchTree } from "../../conversation-nav.ts";
 import { Markdown } from "../../markdown.tsx";
 import { store } from "../../store.ts";
 import { Icon } from "../../ui.tsx";
 import { registerEntryKind } from "../entry-kinds.tsx";
+import { Disclose, sentencePreview, useRememberedOpen } from "../disclose.tsx";
+import { parseDelivery } from "../delivery.ts";
 import { textOf } from "../render-shared.tsx";
 
 function BranchSendCard({ id, branch, content }: { id: number; branch: number; content: string }) {
@@ -16,6 +19,34 @@ function BranchSendCard({ id, branch, content }: { id: number; branch: number; c
         <button type="button" className="btn sm ghost" onClick={() => store.setActive(branch)}>Open branch</button>
       </div>
       <Markdown source={content} />
+    </div>
+  );
+}
+
+const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+/** A room ping: collapsed, the room and the opening sentences of the post meant for you; opened, each post as a message. Display only; the agent got the whole text. */
+function DeliveryCard({ id, data, content }: { id: number; data: Record<string, unknown> | undefined; content: string }) {
+  const { room, omitted, posts } = parseDelivery(content);
+  const [open, toggle] = useRememberedOpen(`delivery:${id}`);
+  const lead = posts.find((post) => post.addressed) ?? posts[posts.length - 1];
+  return (
+    <div className="msg cron delivery" data-entry={id} data-delivery={`${data?.room}/${data?.post}`}>
+      <Disclose open={open} onToggle={toggle} label={posts.length > 1 ? `${room} · ${posts.length + omitted} posts` : room || "room post"} preview={sentencePreview(lead?.body ?? "")}>
+        {omitted > 0 ? <div className="ping-omitted">{omitted} earlier posts omitted</div> : null}
+        {posts.map((post, index) => (
+          <div className="ping-post" key={index}>
+            {post.from !== "" ? (
+              <div className="who">
+                <b>{post.from}</b>
+                {post.note ? <span>{post.note}</span> : null}
+                {post.at ? <time dateTime={post.at}>{clock(post.at)}</time> : null}
+              </div>
+            ) : null}
+            <div className="bubble"><Markdown source={post.body} /></div>
+          </div>
+        ))}
+      </Disclose>
     </div>
   );
 }
@@ -75,12 +106,13 @@ export function registerSwfEntryKinds(): void {
       </div>
     );
   });
-  registerEntryKind("team.delivery", ({ entry }) => {
-    const [from = "", ...body] = textOf(entry.model?.[0]?.content).split("\n");
+  registerEntryKind("team.delivery", ({ entry }) => <DeliveryCard id={entry.id} data={entry.data} content={textOf(entry.model?.[0]?.content)} />);
+  registerEntryKind(ANSWER_ENTRY, ({ entry }) => {
+    const answer = entry.data as AnswerData | undefined;
     return (
-      <div className="msg user cron" data-entry={entry.id} data-delivery={`${entry.data?.room}/${entry.data?.post}`}>
-        <div className="who">{from.replace(/ \[room [^\]]*\]/, "")}</div>
-        <div className="bubble"><Markdown source={body.join("\n")} /></div>
+      <div className="msg user" data-entry={entry.id} data-decision-answer={answer?.item}>
+        <div className="who dim small">Decision · {answer?.question}</div>
+        <div className="bubble"><Markdown source={answer?.text ?? ""} /></div>
       </div>
     );
   });

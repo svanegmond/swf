@@ -71,7 +71,7 @@ function thinkingLevelMap(efforts: readonly string[] | undefined): ThinkingLevel
 }
 
 /** One live /models entry as a pi-ai chat model, or nothing when it is not a chat model reachable through the router. */
-export function opencodeGoModel(wire: WireModel, baseUrl: string): Model<OpenCodeGoApi> | undefined {
+function opencodeGoModel(wire: WireModel, baseUrl: string): Model<OpenCodeGoApi> | undefined {
   if (wire.type !== "chat" || typeof wire.id !== "string") return undefined;
   const api = PROTOCOLS.find(([name]) => wire.api !== undefined && Object.hasOwn(wire.api, name))?.[1];
   if (api === undefined) return undefined;
@@ -96,9 +96,9 @@ export function opencodeGoModel(wire: WireModel, baseUrl: string): Model<OpenCod
 /** OpenCode Go's public base when the factory holds a key directly (SWF_INFERENCE_PROVIDER=opencode). */
 export const OPENCODE_GO_DIRECT_BASE_URL = "https://opencode.ai/zen/go/v1";
 
-export type OpenCodeGoAuthSource = "SWF_EGRESS_KEY" | "SWF_INFERENCE_API_KEY";
+type OpenCodeGoAuthSource = "SWF_EGRESS_KEY" | "SWF_INFERENCE_API_KEY";
 
-export type OpenCodeGoMount = {
+type OpenCodeGoMount = {
   readonly baseUrl: string;
   readonly token: string;
   /** Where the token came from; defaults to the egress key (router path). */

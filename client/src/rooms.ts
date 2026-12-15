@@ -1,18 +1,27 @@
-import { POST_ENTRY, stopsChain, type PostData, type RoomRecord, type TeamState } from "../../shared/team.ts";
-import { store, useTopic, type ConvState } from "./store.ts";
-import { uiState } from "./uistate.ts";
+import { parseMentions, POST_ENTRY, type PostData, type RoomRecord, type TeamState } from "../../shared/team.ts";
+import { useTopic, type ConvState } from "./store.ts";
+import { uiState, useUi } from "./uistate.ts";
 
-export const ROOM_VIEW_ID = "room";
-
-const EMPTY: TeamState = { rooms: {}, status: {} };
+const EMPTY_TEAM_STATE: TeamState = { rooms: {}, status: {}, operator: {} };
 
 export function useTeamState(): TeamState {
-  return useTopic<TeamState>("team") ?? EMPTY;
+  return useTopic<TeamState>("team") ?? EMPTY_TEAM_STATE;
 }
 
+/** Open a room in the Talk column, in place of the selected agent's conversation; picking a conversation closes it. */
 export function openRoom(id: string) {
   uiState.setRoom(id);
-  store.select({ kind: "view", id: ROOM_VIEW_ID });
+  if (uiState.get().hidden.agent) uiState.togglePanel("agent");
+  uiState.setNarrowPanel("agent");
+}
+
+/** The room the Talk column shows, when it names a room the team still has. */
+export function talkRoom(room: string | undefined, team: TeamState): string | undefined {
+  return room !== undefined && team.rooms[room] !== undefined ? room : undefined;
+}
+
+export function useTalkRoom(): string | undefined {
+  return talkRoom(useUi().room, useTeamState());
 }
 
 export function postsOf(conv: ConvState | undefined): PostData[] {
@@ -22,34 +31,7 @@ export function postsOf(conv: ConvState | undefined): PostData[] {
   });
 }
 
-export { stopsChain };
-
-/** Chains stopped in an open room since the operator last posted there. */
-export function stoppedChains(room: RoomRecord): PostData[] {
-  return room.open ? (room.activity?.stopped ?? []) : [];
-}
-
-export type RoomFilter = "all" | "open" | "closed" | "waiting";
-
-/** Open decisions in open rooms; a closed room takes no answers. */
-export function waitingDecisions(room: RoomRecord): PostData[] {
-  return room.open ? (room.activity?.decisions ?? []) : [];
-}
-
-const FILTERS: Record<RoomFilter, (room: RoomRecord, waiting: boolean) => boolean> = {
-  all: () => true,
-  open: (room) => room.open,
-  closed: (room) => !room.open,
-  waiting: (_room, waiting) => waiting,
-};
-
-export function listRooms(rooms: Record<string, RoomRecord>, filter: RoomFilter, lastAt: (room: RoomRecord) => number, waiting: (room: RoomRecord) => boolean): [string, RoomRecord][] {
-  return Object.entries(rooms)
-    .filter(([, room]) => FILTERS[filter](room, waiting(room)))
-    .sort(([, a], [, b]) => lastAt(b) - lastAt(a));
-}
-
-/** A post's text as markdown: workspace page paths link to `#<path>`, which the Room view opens in Focus, and `@operator` stands out. */
+/** A post's text as markdown: workspace page paths link to `#<path>`, which the Talk column opens in Focus, and `@operator` stands out. */
 export function postMarkdown(text: string, files: ReadonlySet<string>): string {
   return text
     .replace(/\[[^\]]*\]\([^)]*\)|`[^`]*`|\b(pages\/[\w./-]*\w)/g, (match, path?: string) => {
@@ -65,11 +47,63 @@ export function mentionAt(text: string, caret: number): { start: number; query: 
   return match ? { start: caret - match[1]!.length - 1, query: match[1]!.toLowerCase() } : undefined;
 }
 
-/** Handles named by `@` in the agent composer: open a room with exactly these people. `@all` expands to the whole roster. */
-export function roomParticipantsFromMentions(mentions: readonly string[], agents: readonly { handle: string }[]): string[] | undefined {
+/**
+ * The mentions that redirect an agent message: only those at its very start (`@core @review look at this`). An `@` later in
+ * the text is a mention like any other word, and the message stays where it is.
+ */
+export function leadingMentions(text: string, agents: readonly { handle: string; name: string }[]): string[] {
+  const lead = /^\s*(?:@[A-Za-z][\w-]*[\s,]*)+/.exec(text);
+  return lead ? parseMentions(lead[0], agents) : [];
+}
+
+/**
+ * Where the agent composer sends a message that names agents with `@`: one agent gets it in its own conversation,
+ * two or more share a new room with exactly these people. `@all` expands to the whole roster.
+ */
+export function composerTarget(mentions: readonly string[], agents: readonly { handle: string }[]): { agent: string } | { participants: string[] } | undefined {
   if (mentions.length === 0) return undefined;
-  if (mentions.includes("all")) return agents.map((agent) => agent.handle);
-  return [...mentions];
+  const participants = mentions.includes("all") ? agents.map((agent) => agent.handle) : [...mentions];
+  return participants.length === 1 ? { agent: participants[0]! } : { participants };
+}
+
+/**
+ * Where the composer's message goes and who it wakes, said before Send. In a room only the mentioned participants wake
+ * (everyone, when the operator mentions no one), the rest read it later, and a mention outside the room is refused. In
+ * an agent conversation the message stays `here` unless @mentions redirect it to another agent or a new room.
+ */
+export type ComposerReach =
+  | { kind: "room"; title: string; wakes: string[]; readLater: string[]; everyone: boolean; outside: string[] }
+  | { kind: "here" }
+  | { kind: "agent"; agent: string }
+  | { kind: "new-room"; participants: string[] };
+
+export function composerReach(
+  room: Pick<RoomRecord, "title" | "participants"> | undefined,
+  mentions: readonly string[],
+  agents: readonly { handle: string }[],
+  options: { here?: string } = {},
+): ComposerReach {
+  if (room) {
+    const all = mentions.length === 0 || mentions.includes("all");
+    const wakes = room.participants.filter((handle) => all || mentions.includes(handle));
+    return {
+      kind: "room",
+      title: room.title,
+      wakes,
+      readLater: room.participants.filter((handle) => !wakes.includes(handle)),
+      everyone: mentions.length === 0,
+      outside: mentions.filter((handle) => handle !== "all" && !room.participants.includes(handle)),
+    };
+  }
+  const target = composerTarget(mentions, agents);
+  if (!target || ("agent" in target && target.agent === options.here)) return { kind: "here" };
+  return "agent" in target ? { kind: "agent", agent: target.agent } : { kind: "new-room", participants: target.participants };
+}
+
+/** Whom `@` completes to: a room's participants in a room, else the whole roster; `all` either way. */
+export function mentionCandidates<A extends { handle: string; name: string }>(room: Pick<RoomRecord, "participants"> | undefined, agents: readonly A[]): { handle: string; name: string }[] {
+  const people = room ? agents.filter((agent) => room.participants.includes(agent.handle)) : agents;
+  return [...people.map((agent) => ({ handle: agent.handle, name: agent.name })), { handle: "all", name: "all" }];
 }
 
 /** Room title from the named participants' display names. */

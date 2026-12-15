@@ -2,12 +2,9 @@ import { useEffect, useState } from "react";
 import type { ContextInfo } from "../../../shared/protocol.ts";
 import { useRun } from "../run-state.ts";
 import { store, useApp, useConfig } from "../store.ts";
-import { Card, Icon, SectionHead, Segmented, Switch } from "../ui.tsx";
-import { AFTER_FAILED_RUN } from "../../../shared/ui-ids.ts";
+import { Card, Icon, SectionHead, Switch } from "../ui.tsx";
+import { compactionMarks, tokenLabel as k } from "../context-facts.ts";
 import { setSetting, useRpcError, Err } from "./settings-helpers.tsx";
-
-const AFTER_FAILED_RUN_LABELS: Record<string, string> = { keep: "Keep queued", continue: "Run next", withdraw: "Drop queued" };
-const k = (n: number) => (n >= 1_000_000 ? `${+(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
 
 /** Ready-made compaction instructions; one click fills the field, which stays editable. */
 const COMPACT_FOCUS = [
@@ -21,7 +18,7 @@ const COMPACT_FOCUS = [
   "Brief a fresh agent taking over",
 ];
 
-export function ContextCard({ compact }: { compact?: boolean }) {
+function ContextCard({ compact }: { compact?: boolean }) {
   const app = useApp();
   const settings = useConfig("settings");
   const [info, setInfo] = useState<ContextInfo>();
@@ -45,8 +42,7 @@ export function ContextCard({ compact }: { compact?: boolean }) {
   const window = info?.contextWindow as number | null | undefined;
   const policy = settings?.compaction ?? info?.compaction;
   const pct = (n: number) => `${Math.max(0, Math.min(100, (n / (window ?? 1)) * 100))}%`;
-  const blocking = window && policy ? window - policy.reserveTokens : undefined;
-  const background = window && policy && policy.backgroundTokens > 0 && blocking ? blocking - policy.backgroundTokens : undefined;
+  const { blocking, background } = compactionMarks(window, policy);
   return (
     <Card
       title="Context"
@@ -121,18 +117,6 @@ export function ContextSection() {
               {num("keepRecentTokens", "Keep recent")}
               {num("backgroundTokens", "Background lead")}
             </div>
-            <Err text={error} />
-          </Card>
-        )}
-        {settings?.afterFailedRun && (
-          <Card title="After a failed run">
-            <Segmented
-              attr="data-after-failed-run"
-              value={settings.afterFailedRun}
-              options={[...AFTER_FAILED_RUN]}
-              labels={AFTER_FAILED_RUN_LABELS}
-              onChange={(value) => void run(setSetting("afterFailedRun", value))}
-            />
             <Err text={error} />
           </Card>
         )}

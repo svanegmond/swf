@@ -1,5 +1,5 @@
 export const TOGGLEABLE_EXTENSIONS = ["coding-tools", "pages", "cron", "subagent"] as const;
-export type ToggleableExtension = (typeof TOGGLEABLE_EXTENSIONS)[number];
+type ToggleableExtension = (typeof TOGGLEABLE_EXTENSIONS)[number];
 
 export const TOOL_PRESETS = ["chat", "pages", "full"] as const;
 export type ToolPreset = (typeof TOOL_PRESETS)[number];
@@ -24,7 +24,7 @@ const PRESET_EXTENSIONS: Record<ToolPreset, ToggleFlags> = {
   },
 };
 
-export function presetToExtensions(preset: ToolPreset): ToggleFlags {
+function presetToExtensions(preset: ToolPreset): ToggleFlags {
   return { ...PRESET_EXTENSIONS[preset] };
 }
 

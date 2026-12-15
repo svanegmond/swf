@@ -28,7 +28,7 @@ const leaf = obj({
   ...blockFields,
 });
 
-export type AgentSurfaceDeps = {
+type AgentSurfaceDeps = {
   push: (data: AgentSurfacePush) => void;
   pages: PagesService;
   pushFocus: (selection: FocusPushSelection) => void;

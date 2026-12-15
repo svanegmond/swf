@@ -9,7 +9,7 @@
     "composite": true,
     "emitDeclarationOnly": true,
     "noEmitOnError": true,
-    "outDir": "../node_modules/.cache/swf-shared-types",
+    "outDir": "../.tsbuild/shared-types",
     "allowImportingTsExtensions": true,
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,

@@ -3,7 +3,6 @@ import type { HarnessListResult } from "../../../shared/protocol.ts";
 import { store, useConfig } from "../store.ts";
 import { Card, Icon, SectionHead, Segmented, Switch } from "../ui.tsx";
 import { applyPreset, matchToolPreset, TOOL_PRESETS, type ToolPreset } from "../../../shared/tool-presets.ts";
-import { AllSettingsDetails } from "./AllSettingsDetails.tsx";
 import { setSetting, useRpcError, Err } from "./settings-helpers.tsx";
 
 const PRESET_LABELS: Record<ToolPreset | "custom", string> = {
@@ -45,7 +44,7 @@ function ToolPresetCard({ enabled }: { enabled: Record<string, boolean> }) {
           }}
         />
       </div>
-      <div className="dim small" style={{ marginTop: 8 }}>{PRESET_BLURB[matched ?? "custom"]} Factory stays on. Switches below are the same extensions.</div>
+      <div className="dim small" style={{ marginTop: 8 }}>{PRESET_BLURB[matched ?? "custom"]}</div>
       <Err text={error} />
     </Card>
   );
@@ -53,7 +52,7 @@ function ToolPresetCard({ enabled }: { enabled: Record<string, boolean> }) {
 
 type McpRow = { name: string; headers?: Record<string, { env?: string; credential?: string }> };
 
-/** One remote MCP row: paste a new header value when the row reads a credential, then check it with mcp_connect. */
+/** One remote MCP row: paste a new header value when the row reads a credential, then check it with remote_mcp_connect. */
 function McpConnectRow({ row }: { row: McpRow }) {
   const takesValue = Object.values(row.headers ?? {}).some((spec) => spec.credential !== undefined);
   const [value, setValue] = useState("");
@@ -75,7 +74,7 @@ function McpConnectRow({ row }: { row: McpRow }) {
         if (!res.ok) throw new Error(parsed?.error || raw || `HTTP ${res.status}`);
         text = parsed?.text ?? raw;
       } else {
-        text = await store.rpc<string>("mcp_connect", { server: row.name });
+        text = await store.rpc<string>("remote_mcp_connect", { server: row.name });
       }
       setStatus({ ok: true, text });
       setValue("");
@@ -117,7 +116,7 @@ export function HarnessSection() {
   }, [settings]);
   return (
     <>
-      <SectionHead title="Tools" />
+      <SectionHead title="Tools & extensions" />
       <div className="stack">
         {list.length > 0 && <ToolPresetCard enabled={Object.fromEntries(list.map((extension) => [extension.name, extension.enabled]))} />}
         {data.errors.map((failure) => (
@@ -143,7 +142,6 @@ export function HarnessSection() {
           );
         })}
         <Card title="Restart" tag="factory_reload" right={<button className="btn" data-action="reload" disabled={checking} onClick={restart}><Icon name="refresh" size={13} /> {checking ? "Checking source…" : <>Rebuild &amp; restart server</>}</button>} />
-        <AllSettingsDetails run={run} />
         <Err text={error} />
       </div>
     </>

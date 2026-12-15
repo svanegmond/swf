@@ -1,8 +1,8 @@
 import { defineExtension, section } from "@earendil-works/pi-durable";
 import { bool, int, opt, str } from "@earendil-works/pi-schema";
 import {
-  PAGES_DRILL_DEFAULT_DEPTH,
-  PAGES_DRILL_DEFAULT_LIMIT,
+  PAGES_LIST_DEFAULT_DEPTH,
+  PAGES_LIST_DEFAULT_LIMIT,
   PAGES_INDEX_DEFAULT_LIMIT,
 } from "../../shared/pages-list.ts";
 import { operation, type Operations } from "../operations.ts";
@@ -18,27 +18,26 @@ export function createPagesExtension(pages: PagesService, operations: Operations
     tools: operations.add("pages", [
       operation({
         name: "pages_list",
-        access: "read",
         description:
-          "List markdown pages under pages/. Default: one level of pages and subfolders under path (stat only — use pages_read for body text). For a full stat index (mtime, size), pass index: true. Arbitrary workspace files: workspace_list.",
+          "List markdown and *.surface.json pages under pages/. Default: one level of pages and subfolders under path (stat only). For a full stat index, pass index: true. Other files: workspace_list.",
         replay: "safe",
         args: {
-          path: opt(str({ description: "Pages-relative folder to drill into (default: pages root)" })),
-          depth: opt(int({ minimum: 1, description: `Subtree depth under path (default ${PAGES_DRILL_DEFAULT_DEPTH})` })),
-          index: opt(bool({ description: "Full stat index of every .md under pages/ (large trees: drill first)" })),
+          path: opt(str({ description: "Pages-relative folder to list (default: pages root)" })),
+          depth: opt(int({ minimum: 1, description: `Subtree depth under path (default ${PAGES_LIST_DEFAULT_DEPTH})` })),
+          index: opt(bool({ description: "Full stat index of every .md or .surface.json under pages/ (large trees: list a folder first)" })),
           limit: opt(
             int({
               minimum: 1,
-              description: `Max rows: drill default ${PAGES_DRILL_DEFAULT_LIMIT}, index default ${PAGES_INDEX_DEFAULT_LIMIT}`,
+              description: `Max rows: list default ${PAGES_LIST_DEFAULT_LIMIT}, index default ${PAGES_INDEX_DEFAULT_LIMIT}`,
             }),
           ),
         },
         run: (args) => {
           if (args.index) return pages.index({ limit: args.limit ?? undefined });
-          return pages.drill({ path: args.path, depth: args.depth, limit: args.limit ?? undefined });
+          return pages.list({ path: args.path, depth: args.depth, limit: args.limit ?? undefined });
         },
       }),
-      operation({ name: "pages_read", access: "read", description: "Read one page. The .md extension is optional.", replay: "safe", args: { path }, run: (args) => pages.read(args.path) }),
+      operation({ name: "pages_read", description: "Read one page; .md is optional, *.surface.json is read as given.", replay: "safe", args: { path }, run: (args) => pages.read(args.path) }),
       operation({
         name: "pages_create",
         description: "Create a new markdown page (and its folders). Fails if the page exists. Start the content with a '# Title' heading.",
@@ -59,7 +58,7 @@ export function createPagesExtension(pages: PagesService, operations: Operations
         args: { path: str({ description: "Folder path such as notes/2026" }) },
         run: (args) => pages.mkdir(args.path),
       }),
-      operation({ name: "pages_delete", description: "Delete a page. Folders left empty are removed.", args: { path }, run: (args) => pages.delete(args.path) }),
+      operation({ name: "pages_delete", destructive: true, description: "Delete a page. Folders left empty are removed.", args: { path }, run: (args) => pages.delete(args.path) }),
     ]),
   });
 }

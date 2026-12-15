@@ -4,7 +4,7 @@ import type { DiffText, GitChange } from "../shared/protocol.ts";
 const PATCH_LIMIT = 2 * 1024 * 1024;
 
 /** Parse `git status --porcelain=v1 -z`. Rename and copy records append the original path after the first NUL. */
-export function parsePorcelain(raw: string): GitChange[] {
+function parsePorcelain(raw: string): GitChange[] {
   const changes: GitChange[] = [];
   let i = 0;
   while (i < raw.length) {
@@ -72,7 +72,7 @@ function underCwd(path: string, prefix: string): string | undefined {
   return rel === "" ? undefined : rel;
 }
 
-export function listGitChanges(cwd: string): GitChange[] {
+function listGitChanges(cwd: string): GitChange[] {
   const result = git(cwd, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", "."], 4 * 1024 * 1024);
   if (result.status !== 0) throw gitFailure(result.stderr, result.status);
   const prefix = repoPrefix(cwd);

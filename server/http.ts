@@ -5,7 +5,7 @@ import { extname, join, normalize } from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { HostRegistry } from "./host.ts";
 import { handleLoginGet, handleLoginPost } from "./login.ts";
-import { authRole, check, keysConfigured, sessionCookieFlags, type Policy } from "./security.ts";
+import { authRole, check, keysConfigured, presentsKey, sessionCookieFlags, type Policy } from "./security.ts";
 import type { WorkspaceService } from "./workspace.ts";
 
 const TYPES: Record<string, string> = {
@@ -42,7 +42,7 @@ async function readBody(request: import("node:http").IncomingMessage): Promise<B
   return Buffer.concat(chunks);
 }
 
-export type HttpOptions = { clientDist: string; health: () => object; policy: Policy; host: HostRegistry; workspace: WorkspaceService };
+type HttpOptions = { clientDist: string; health: () => object; policy: Policy; host: HostRegistry; workspace: WorkspaceService };
 
 /**
  * Serves the built client from client/dist, /api/health, /metrics, workspace files under /w/, and the routes extensions register under /x/.
@@ -57,14 +57,12 @@ export function createHttpServer(options: HttpOptions): Server {
       response.end(`${message}\n`);
     };
     try {
+      const verdict = check(policy, request, false);
+      if (!verdict.ok) return deny(verdict.status, verdict.message);
       if (url.pathname === "/api/health") {
-        const verdict = check(policy, request, false);
-        if (!verdict.ok) return deny(verdict.status, verdict.message);
         response.writeHead(200, { "content-type": "application/json" });
         return void response.end(JSON.stringify(health()));
       }
-      const verdict = check(policy, request, false);
-      if (!verdict.ok) return deny(verdict.status, verdict.message);
       if (policy.key && url.pathname === "/login") {
         if (request.method === "GET") {
           if (authRole(policy, request) === "admin") {
@@ -92,6 +90,11 @@ export function createHttpServer(options: HttpOptions): Server {
         return void response.end("method not allowed\n");
       }
       const role = authRole(policy, request);
+      // The one route a caller without a key may read: the public series, counts only. A valid key reads every series; a wrong key is refused below.
+      if (url.pathname === "/metrics" && (role !== "none" || !presentsKey(request))) {
+        response.writeHead(200, { "content-type": "text/plain; version=0.0.4" });
+        return void response.end(await host.metrics.render(role === "none" ? "public" : "all"));
+      }
       if (keysConfigured(policy) && role === "none") {
         const sentBearer = request.headers.authorization !== undefined;
         if (policy.key && request.method === "GET" && url.pathname === "/" && !sentBearer) {
@@ -108,12 +111,7 @@ export function createHttpServer(options: HttpOptions): Server {
         return;
       }
 
-      if (url.pathname === "/metrics") {
-        response.writeHead(200, { "content-type": "text/plain; version=0.0.4" });
-        return void response.end(await host.metrics.render());
-      }
       if (url.pathname.startsWith("/x/")) {
-        if (role !== "admin") return deny(403, "read-only callers cannot use extension routes");
         const handler = host.find(request.method ?? "GET", url.pathname);
         if (!handler) return deny(404, "no such route");
         const body = await readBody(request);
@@ -123,8 +121,6 @@ export function createHttpServer(options: HttpOptions): Server {
         return void response.end(payload);
       }
 
-      if (role === "readonly") return deny(403, "read-only callers cannot load the web UI");
-
       const rel = normalize(decodeURIComponent(url.pathname)).replace(/^([/\\])+/, "");
       if (rel.startsWith("..")) return deny(400, "bad path");
       const target = rel === "" ? "index.html" : rel;
@@ -133,6 +129,8 @@ export function createHttpServer(options: HttpOptions): Server {
         response.writeHead(200, { "content-type": TYPES[extname(target)] ?? "application/octet-stream", "cache-control": "no-cache" });
         return void response.end(body);
       } catch {
+        // a missing build asset is a 404, not the shell: an open tab asking for an old chunk must fail, not get HTML where it wants JavaScript
+        if (target.startsWith("assets/")) return deny(404, "no such asset");
         // unknown paths fall back to the app shell, which is the whole app
       }
       try {

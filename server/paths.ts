@@ -1,6 +1,6 @@
-import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readJsonFile } from "./fsutil.ts";
 
 /** Where the factory's own code lives (this repo). */
 export const CODE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -16,6 +16,8 @@ export type Paths = {
   dbFile: string;
   reloadSentinel: string;
   buildErrorLog: string;
+  followMainState: string;
+  andonState: string;
   /** Disk cache of OpenRouter's GET /models body. */
   modelCatalogFile: string;
   clientDist: string;
@@ -39,18 +41,18 @@ export function makePaths(workspace: string = process.env.SWF_ROOT ?? CODE_ROOT)
     dbFile,
     reloadSentinel: join(swfDir, "reload.json"),
     buildErrorLog: join(swfDir, "build-error.log"),
+    followMainState: join(swfDir, "follow-main.json"),
+    andonState: join(swfDir, "andon.json"),
     modelCatalogFile: join(swfDir, "state", "openrouter-catalog.json"),
     clientDist: join(CODE_ROOT, "client", "dist"),
   };
 }
 
-/** `.swf/instance.json` is written by `npm run mint`: a minted factory's own port, parent commit and mint time. */
-export function readInstance(paths: Paths): { port?: number; parent?: string; mintedAt?: string; name?: string; allowedHosts?: string[] } {
-  try {
-    return JSON.parse(readFileSync(join(paths.swfDir, "instance.json"), "utf8"));
-  } catch {
-    return {};
-  }
+/** `.swf/instance.json` is written by `npm run mint`: a minted factory's own port, parent commit and mint time. Absent on an unminted factory; unreadable throws. */
+type Instance = { port?: number; parent?: string; mintedAt?: string; name?: string; allowedHosts?: string[] };
+
+export function readInstance(paths: Paths): Instance {
+  return (readJsonFile(join(paths.swfDir, "instance.json")) ?? {}) as Instance;
 }
 
 export const PORT = Number(process.env.PORT ?? 4900);

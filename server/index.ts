@@ -1,10 +1,15 @@
 import { startApp } from "./app.ts";
+import { lockDumpable } from "./dumpable.ts";
 import { credentialLocksReleased } from "./credential-store.ts";
 import { bindHostFromEnv } from "./security.ts";
 import { makePaths, PORT, readInstance } from "./paths.ts";
 
 // Anthropic prompt cache: 1 hour instead of ~5 minutes, so the stable prefix survives a pause in the conversation.
 process.env.PI_CACHE_RETENTION ??= "long";
+
+// First thing: before any shell exists, take /proc/<pid>/environ out of reach of same-user agent shells.
+const dumpable = lockDumpable();
+if (dumpable === "missing") console.warn("[swf] dumpable addon not built (npm run build:dumpable): agent shells can read this process's environment via /proc");
 
 const host = bindHostFromEnv();
 const paths = makePaths();

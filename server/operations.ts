@@ -1,12 +1,13 @@
-import type { Context, JsonValue } from "@earendil-works/chord";
-import { defineTool, type ToolControl, type ToolExecutionApi, type ToolExecutionResult, type ToolRegistration } from "@earendil-works/pi-durable";
+import type { Context } from "@earendil-works/chord/context";
+import type { JsonValue } from "@earendil-works/chord/json";
+import { defineTool, type ConversationId, type ToolControl, type ToolExecutionApi, type ToolExecutionResult, type ToolRegistration } from "@earendil-works/pi-durable";
 import { compile, obj, unknown, type Properties, type StaticObject, type Validator } from "@earendil-works/pi-schema";
 
 /** Default cap on serialized agent tool output (UTF-8 bytes). Browser calls ignore this. */
-export const DEFAULT_MAX_AGENT_BYTES = 32 * 1024;
+const DEFAULT_MAX_AGENT_BYTES = 32 * 1024;
 
 /** Floor for per-row `maxAgentBytes` so a truncation envelope always fits. */
-export const MIN_MAX_AGENT_BYTES = 256;
+const MIN_MAX_AGENT_BYTES = 256;
 
 const TRUNCATION_HINT =
   "Output exceeded the agent byte budget. Narrow filters or limit, read a smaller slice (offset/limit), or call again with a tighter query.";
@@ -18,24 +19,34 @@ export type AgentTask = {
   readonly api: ToolExecutionApi;
   readonly context: Context;
   control(request: ToolControl): void;
+  /**
+   * Set only for a helper's shell call: the agent conversation whose rights it has (its spawner, up the spawn chain).
+   * The call acts on the helper's own conversation (`api.conversationId`) and never speaks for the seat.
+   */
+  readonly seat?: ConversationId;
+  /** Set only for a shell call (`swf call`): no tool call or waitable task stands behind it. */
+  readonly shell?: true;
 };
+
+/** The conversation whose rights a call has: a helper shell call's seat, else the calling conversation. */
+export function seatOf(task: AgentTask): ConversationId {
+  return task.seat ?? task.api.conversationId;
+}
 
 export function agentTask(task: AgentTask | undefined, name: string): AgentTask {
   if (!task) throw new Error(`${name} runs only as an agent's tool call`);
   return task;
 }
 
-export type OperationAccess = "read" | "write";
-
 export type Operation = {
   /** `noun_verb`. The agent's tool and the browser's method both carry this name. */
   readonly name: string;
   readonly description: string;
   readonly args: Properties;
-  /** Browser and remote read-only keys may call only `read` operations. Defaults to `write`. */
-  readonly access?: OperationAccess;
   /** An interrupted agent call may run again after a restart. */
   readonly replay?: "safe";
+  /** The call deletes or stops something, or restarts the factory. A collection action naming it must declare a confirm. */
+  readonly destructive?: true;
   /**
    * Cap on serialized agent tool output (UTF-8 bytes). Defaults to {@link DEFAULT_MAX_AGENT_BYTES}.
    * Applied only on the agent tool path; `callFromBrowser` returns the full value.
@@ -43,10 +54,6 @@ export type Operation = {
   readonly maxAgentBytes?: number;
   run(args: any, task: AgentTask | undefined): unknown;
 };
-
-export function operationAccess(row: Operation): OperationAccess {
-  return row.access ?? "write";
-}
 
 export type AgentTruncationEnvelope = {
   truncated: true;
@@ -60,21 +67,16 @@ export function operation<const P extends Properties>(row: {
   name: string;
   description: string;
   args: P;
-  access?: OperationAccess;
   replay?: "safe";
+  destructive?: true;
   maxAgentBytes?: number;
   run(args: StaticObject<P>, task: AgentTask | undefined): unknown;
 }): Operation {
   return row;
 }
 
-/** Thrown when a read-only browser caller invokes a write-class operation. */
-export class ReadOnlyAccessError extends Error {
-  constructor(name: string) {
-    super(`read-only callers cannot invoke ${name}`);
-    this.name = "ReadOnlyAccessError";
-  }
-}
+type OperationSummary = { name: string; extension: string; destructive?: true; on: boolean; description: string };
+type OperationDescription = OperationSummary & { parameters: unknown };
 
 const NAME = /^[a-z]+(_[a-z]+)+$/;
 
@@ -189,26 +191,56 @@ export class Operations {
     });
   }
 
-  rows(): { name: string; extension: string; access: OperationAccess }[] {
+  rows(): { name: string; extension: string; destructive?: true }[] {
     return [...this.#entries.values()].map(({ row, extension }) => ({
       name: row.name,
       extension,
-      access: operationAccess(row),
+      ...(row.destructive ? { destructive: true as const } : {}),
     }));
   }
 
-  accessOf(name: string): OperationAccess {
+  /** What a collection needs to know of an operation before it names it, or undefined when there is none. */
+  info(name: string): { destructive: boolean } | undefined {
     const entry = this.#entries.get(name);
-    if (!entry) throw new Error(`unknown method ${name}`);
-    return operationAccess(entry.row);
+    return entry && { destructive: entry.row.destructive === true };
+  }
+
+  /** The table as a caller reads it: every row, or one row with its argument schema. */
+  describe(name?: string): OperationSummary[] | OperationDescription {
+    if (name === undefined) {
+      return [...this.#entries.values()]
+        .map(({ row, extension }) => ({ name: row.name, extension, ...(row.destructive ? { destructive: true as const } : {}), on: this.#extensionOn(extension), description: row.description }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+    }
+    const entry = this.#entries.get(name);
+    if (!entry) throw new Error(`unknown operation ${name}`);
+    const { row, extension } = entry;
+    return { name: row.name, extension, ...(row.destructive ? { destructive: true as const } : {}), on: this.#extensionOn(extension), description: row.description, parameters: obj(row.args) };
+  }
+
+  extensionOf(name: string): string {
+    const entry = this.#entries.get(name);
+    if (!entry) throw new Error(`unknown operation ${name}`);
+    return entry.extension;
+  }
+
+  /**
+   * A shell call (`SWF_TOKEN`): any tool in `callable` (what the seat's agent can call: its enabled extensions' tools
+   * less `tools.remove`, whether or not the model is declared them), run with `task`, the token's own conversation (and
+   * `seat` for a helper). Output is not truncated, as for a browser call.
+   */
+  async callAs(name: string, params: unknown, task: AgentTask, callable: readonly string[]): Promise<unknown> {
+    const entry = this.#entries.get(name);
+    if (!entry) throw new Error(`unknown operation ${name}`);
+    if (!callable.includes(name)) throw new ExtensionOffError(`${name} is disabled or removed for this conversation`);
+    return entry.row.run(checked(entry, params ?? {}), task);
   }
 
   /** The browser is the operator, so its calls follow Lead's switches; a member's overrides shape only that member's tools. */
-  async callFromBrowser(name: string, params: unknown, caller: OperationAccess = "write"): Promise<unknown> {
+  async callFromBrowser(name: string, params: unknown): Promise<unknown> {
     const entry = this.#entries.get(name);
-    if (!entry) throw new Error(`unknown method ${name}`);
+    if (!entry) throw new Error(`unknown operation ${name}`);
     if (!this.#extensionOn(entry.extension)) throw new ExtensionOffError(`extension ${entry.extension} is disabled`);
-    if (caller === "read" && operationAccess(entry.row) === "write") throw new ReadOnlyAccessError(name);
     return entry.row.run(checked(entry, params ?? {}), undefined);
   }
 }

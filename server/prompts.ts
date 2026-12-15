@@ -1,19 +1,19 @@
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
-import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type {
   AgentPromptInventory,
   AgentPromptLayers,
   PromptLayer,
+  PromptToolSize,
   PromptLayerMutation,
   PromptLayerSummary,
   SnippetsList,
 } from "../shared/protocol.ts";
 import type { Factory } from "./factory.ts";
-import { factoryPromptLayers, unionSnippetsForFile, workspaceBase } from "./extensions/factory.ts";
+import { factoryPromptLayers, hasTeam, unionSnippetsForFile, workspaceBase } from "./extensions/factory.ts";
 import { atomicWrite } from "./fsutil.ts";
-import { promptText, shippedPrompt } from "./prompt-text.ts";
+import { promptPath, promptText } from "./prompt-text.ts";
 import { SnippetsService } from "./snippets.ts";
 import { agentPromptFile, roster, TeamAgents, type TeamAgent } from "./team.ts";
 
@@ -49,29 +49,29 @@ export class PromptsService {
     return this.#snippetsService;
   }
 
-  async list(handle = "lead", detail = false): Promise<AgentPromptLayers | AgentPromptInventory> {
+  async list(handle = "lead", detail = false, sizes = false): Promise<AgentPromptLayers | AgentPromptInventory> {
     const factory = this.#factory;
     const member = this.#member(handle);
     const index = await factory.harness.snapshot(TeamAgents, context);
-    const id = handle === "lead" ? ROOT_CONVERSATION_ID : index?.[handle];
+    const id = index?.[handle];
     const conversation = id === undefined ? undefined : await factory.harness.conversation(id, context);
     if (!conversation) throw new Error(`agent "${handle}" has not been projected`);
     const agent = await conversation.agent(context);
     const layers: PromptLayer[] = [];
     for (const section of agent.sections) {
       if (section.key === "factory") {
-        layers.push(...factoryPromptLayers(workspaceBase(factory.paths.workspace), factory.effective, factory.paths.promptFile, this.#snippets(), factory.paths.workspace, member));
+        layers.push(...factoryPromptLayers(workspaceBase(factory.paths.workspace, hasTeam(factory.effective.settings)), factory.effective, factory.paths.promptFile, this.#snippets(), factory.paths.workspace, member));
         continue;
       }
       const text = await section.render({ conversationId: conversation.id, agent, env: undefined, shown: {}, read: factory.harness }, context);
       if (text === undefined) continue;
-      const fileBacked = agent.extensions.some((extension) => extension.name === "team" && extension.sections?.includes(section));
+      const fileBacked = section.key === "review-task" || agent.extensions.some((extension) => extension.name === "team" && extension.sections?.includes(section));
       const override = join(factory.store.dir, "prompts", `${section.key}.md`);
       const rawTemplate = fileBacked ? promptText(section.key, factory.store.dir) : text;
       layers.push({
         name: section.key,
         kind: section.key === "conversation" && fileBacked ? "conversation" : "extension",
-        sourcePath: fileBacked ? existsSync(override) ? override : new URL(`./prompt/${section.key}.md`, import.meta.url).pathname : null,
+        sourcePath: fileBacked ? promptPath(section.key, factory.store.dir) : null,
         overridden: fileBacked && existsSync(override),
         editable: fileBacked,
         renderedText: text,
@@ -80,12 +80,18 @@ export class PromptsService {
         renderedChars: text.length,
       });
     }
-    const payload = { handle, layers: detail ? layers : layers.map(layerSummary) };
-    return payload;
+    if (detail) return { handle, layers };
+    if (!sizes) return { handle, layers: layers.map(layerSummary) };
+    // A request carries each non-empty layer (joined by a blank line) and every offered tool's declaration.
+    const tools: PromptToolSize[] = agent.tools
+      .map((tool) => ({ name: tool.name, descriptionChars: tool.description.length, schemaChars: JSON.stringify(tool.parameters).length }))
+      .sort((a, b) => b.descriptionChars + b.schemaChars - (a.descriptionChars + a.schemaChars));
+    const layerChars = layers.reduce((sum, layer) => sum + layer.renderedChars, 0);
+    const toolChars = tools.reduce((sum, tool) => sum + tool.name.length + tool.descriptionChars + tool.schemaChars, 0);
+    return { handle, layers: layers.map(layerSummary), tools, totals: { layerChars, toolChars, chars: layerChars + toolChars, tokens: Math.ceil((layerChars + toolChars) / 4) } };
   }
 
   async set(handle: string, name: string, text: string): Promise<PromptLayerMutation> {
-    if (typeof text !== "string") throw new Error("prompt text must be a string");
     const layer = await this.#editable(handle, name);
     const file = name === "system" ? layer.sourcePath! : join(this.#factory.store.dir, "prompts", `${name}.md`);
     atomicWrite(file, text);
@@ -95,13 +101,9 @@ export class PromptsService {
   }
 
   async reset(handle: string, name: string): Promise<PromptLayerMutation> {
-    const layer = await this.#editable(handle, name);
-    if (name === "system") {
-      const text = handle === "lead" ? readFileSync(new URL("../templates/default/SYSTEM_PROMPT.md", import.meta.url), "utf8") : shippedPrompt("member");
-      atomicWrite(layer.sourcePath!, text);
-    } else {
-      rmSync(join(this.#factory.store.dir, "prompts", `${name}.md`), { force: true });
-    }
+    if (name === "system") throw new Error("a charter has no default to reset to; edit it with prompts_set");
+    await this.#editable(handle, name);
+    rmSync(join(this.#factory.store.dir, "prompts", `${name}.md`), { force: true });
     const updated = (await this.list(handle, true) as AgentPromptLayers).layers.find((row) => row.name === name);
     if (!updated) throw new Error(`prompt layer "${name}" missing after reset`);
     return { handle, name, layer: layerSummary(updated) };

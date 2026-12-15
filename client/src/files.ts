@@ -1,4 +1,4 @@
-import type { WorkspaceEntry } from "../../shared/protocol.ts";
+import { isSurfaceFilePath, type WorkspaceEntry } from "../../shared/protocol.ts";
 import { store } from "./store.ts";
 
 export function workspaceParentPath(path: string): string {
@@ -42,10 +42,10 @@ function filesInOrder(node: FileNode): string[] {
   return [...node.children.values()].sort(compareNodes).flatMap((child) => (child.kind === "dir" ? filesInOrder(child) : [child.path]));
 }
 
-/** Markdown under pages/, folders-first order, from the unread index (fileMtimes keys). */
-export function flatMarkdownPathsFromMtimes(fileMtimes: Record<string, number>): string[] {
+/** Pages under pages/ (markdown and surface files), folders-first order, from the unread index (fileMtimes keys). */
+export function flatPagePathsFromMtimes(fileMtimes: Record<string, number>): string[] {
   const entries = Object.keys(fileMtimes)
-    .filter((path) => path.startsWith("pages/") && path.toLowerCase().endsWith(".md"))
+    .filter((path) => path.startsWith("pages/") && (path.toLowerCase().endsWith(".md") || isSurfaceFilePath(path)))
     .map((path) => ({
       path,
       name: path.slice("pages/".length).split("/").pop() ?? path,
@@ -86,5 +86,5 @@ export async function uploadFiles(files: FileList | File[], dir: string): Promis
     last = path;
   }
   await store.refreshWorkspace(dir);
-  if (list.length === 1 && last) store.select({ kind: "file", path: last });
+  if (list.length === 1 && last) store.open({ kind: "file", path: last });
 }

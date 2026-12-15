@@ -1,15 +1,15 @@
-import type { IncomingMessage, Server } from "node:http";
+import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
-import { LiveDoc, type Conversation, type ConversationWatch, type UserInput } from "@earendil-works/pi-durable";
+import { LiveDoc, type Conversation, type ConversationId, type ConversationWatch, type UserInput } from "@earendil-works/pi-durable";
 import { WebSocket, WebSocketServer } from "ws";
-import { isEmptySubmitWire, isTermClientTopic, parseTermClient, parseSubmitWireContent, type ClientMessage, type RpcErrorCode, type ServerMessage, type TermClientMessage, type TermServerMessage } from "../shared/protocol.ts";
+import { isEmptySubmitWire, parseSubmitWireContent, type ClientMessage, type RpcErrorCode, type ServerMessage, type ShellCaller } from "../shared/protocol.ts";
 import type { InputCaptures } from "./input-captures.ts";
 import { humanInput } from "./chat-submit.ts";
 import { context, type Factory } from "./factory.ts";
 import type { WorkspaceService } from "./workspace.ts";
-import { ExtensionOffError, ReadOnlyAccessError, type OperationAccess, type Operations } from "./operations.ts";
-import { check, keysConfigured, type AuthRole, type Policy } from "./security.ts";
-import type { TerminalTable } from "./terminal.ts";
+import { ExtensionOffError, type Operations } from "./operations.ts";
+import { conversationAgent } from "./team.ts";
+import { shellSeat, shellTask } from "./shell-caller.ts";
 
 const INTERRUPTED_ENTRY_KIND = "swf.interrupted";
 const INTERRUPTED_NOTE = "[The user stopped the previous request before it was answered. Do not continue it; answer the next message.]";
@@ -20,17 +20,13 @@ export class WsBridge {
   readonly #wss = new WebSocketServer({ noServer: true });
   readonly #clients = new Set<Client>();
 
-  readonly #policy: Policy;
-  readonly #terminals: TerminalTable;
   readonly #workspace: WorkspaceService;
   readonly #captures: InputCaptures;
 
-  constructor(factory: Factory, operations: Operations, policy: Policy, terminals: TerminalTable, workspace: WorkspaceService, captures: InputCaptures) {
+  constructor(factory: Factory, operations: Operations, workspace: WorkspaceService, captures: InputCaptures) {
     this.#captures = captures;
     this.#factory = factory;
     this.#operations = operations;
-    this.#policy = policy;
-    this.#terminals = terminals;
     this.#workspace = workspace;
   }
 
@@ -38,27 +34,11 @@ export class WsBridge {
     return this.#clients.size;
   }
 
-  attach(server: Server): void {
-    server.on("upgrade", (request: IncomingMessage, socket: Duplex, head: Buffer) => {
-      if (new URL(request.url ?? "/", "http://x").pathname !== "/ws") return socket.destroy();
-      const verdict = check(this.#policy, request, keysConfigured(this.#policy));
-      if (!verdict.ok) {
-        socket.write(`HTTP/1.1 ${verdict.status} ${verdict.status === 401 ? "Unauthorized" : "Forbidden"}\r\nConnection: close\r\n\r\n`);
-        return socket.destroy();
-      }
-      this.#wss.handleUpgrade(request, socket, head, (ws) => {
-        const client = new Client(
-          ws,
-          this.#factory,
-          this.#operations,
-          this.#terminals,
-          this.#workspace,
-          this.#captures,
-          verdict.role,
-          () => this.#clients.delete(client),
-        );
-        this.#clients.add(client);
-      });
+  /** Takes over an upgrade the router has already authorized: `as` is the conversation of a shell token. */
+  accept(request: IncomingMessage, socket: Duplex, head: Buffer, as: ConversationId | undefined): void {
+    this.#wss.handleUpgrade(request, socket, head, (ws) => {
+      const client = new Client(ws, this.#factory, this.#operations, this.#workspace, this.#captures, as, () => this.#clients.delete(client));
+      this.#clients.add(client);
     });
   }
 
@@ -77,44 +57,43 @@ class Client {
   readonly #ws: WebSocket;
   readonly #factory: Factory;
   readonly #operations: Operations;
-  readonly #terminals: TerminalTable;
   readonly #workspace: WorkspaceService;
   readonly #captures: InputCaptures;
   readonly #watches = new Map<number, ConversationWatch>();
+  /** Watch and unwatch run one at a time: two at once for one conversation would each start a stream and leak one. */
+  #watching: Promise<unknown> = Promise.resolve();
   readonly #onClose: () => void;
-  readonly #role: AuthRole;
-  #termAttached = false;
-  readonly #term = {
-    send: (event: TermServerMessage) => this.send(event),
-  };
+  /** The conversation a shell token connected as; such a connection may only call operations, as that conversation. */
+  readonly #as: ConversationId | undefined;
 
   constructor(
     ws: WebSocket,
     factory: Factory,
     operations: Operations,
-    terminals: TerminalTable,
     workspace: WorkspaceService,
     captures: InputCaptures,
-    role: AuthRole,
+    as: ConversationId | undefined,
     onClose: () => void,
   ) {
+    this.#as = as;
     this.#captures = captures;
     this.#ws = ws;
     this.#factory = factory;
     this.#operations = operations;
-    this.#terminals = terminals;
     this.#workspace = workspace;
-    this.#role = role;
     this.#onClose = onClose;
     ws.on("message", (data) => void this.#handle(data.toString()));
     ws.on("close", () => this.dispose());
     ws.on("error", () => this.dispose());
-    this.send({
-      t: "hello",
-      rootId: factory.root.id as number,
-      bootedAt: factory.bootedAt,
-      providers: factory.providers,
-    });
+    const hello = { t: "hello", rootId: factory.root.id as number, bootedAt: factory.bootedAt, providers: factory.providers } as const;
+    if (as === undefined) this.send(hello);
+    else void this.#caller(as).then((caller) => this.send({ ...hello, as: caller }), () => this.send(hello));
+  }
+
+  async #caller(token: ConversationId): Promise<ShellCaller> {
+    const seat = await shellSeat(this.#factory.harness, token, context);
+    const agent = await conversationAgent(seat, this.#factory.harness, this.#factory.effective.settings, context);
+    return { conv: seat as number, ...(agent ? { handle: agent.handle } : {}), ...(seat !== token ? { via: token as number } : {}) };
   }
 
   send(message: ServerMessage): void {
@@ -122,12 +101,27 @@ class Client {
   }
 
   dispose(): void {
-    if (this.#termAttached) this.#terminals.detach(this.#term);
-    this.#termAttached = false;
     for (const watch of this.#watches.values()) void watch.stop();
     this.#watches.clear();
     this.#onClose();
     if (this.#ws.readyState === WebSocket.OPEN) this.#ws.close();
+  }
+
+  /**
+   * A shell call acts as the token's own conversation. It may call its seat's tools: a helper's seat is the agent that
+   * spawned it, whose rights it has, though it never speaks for that agent.
+   */
+  async #callAs(token: ConversationId, method: string, params: unknown): Promise<unknown> {
+    const { harness, registry } = this.#factory;
+    const seat = await shellSeat(harness, token, context);
+    const conversation = await harness.conversation(seat, context);
+    if (!conversation) throw new Error(`no conversation ${seat}`);
+    const agent = await conversation.agent(context);
+    const tools = agent.callable.map((tool) => tool.name);
+    const task = shellTask(harness, registry, token, seat, method, context);
+    const result = await this.#operations.callAs(method, params, task, tools);
+    await task.settle();
+    return result;
   }
 
   async #handle(text: string): Promise<void> {
@@ -137,82 +131,43 @@ class Client {
     } catch {
       return;
     }
-    if (isTermClientTopic(raw)) {
-      if (this.#role === "readonly") {
-        this.send({ t: "term.error", message: "read-only callers cannot use the host terminal" });
-        return;
-      }
-      const parsed = parseTermClient(raw);
-      if (!parsed) {
-        this.send({ t: "term.error", message: "Unrecognized terminal message." });
-        return;
-      }
-      try {
-        this.#termCommand(parsed);
-      } catch (error) {
-        this.send({ t: "term.error", message: (error as Error).message });
-      }
+    const type = (raw as { t?: unknown } | null)?.t;
+    if (this.#as !== undefined && type !== "rpc") {
+      this.send({ t: "push", topic: "error", data: { message: "a shell token may only call operations (rpc)", request: String(type) } });
       return;
     }
     const message = raw as ClientMessage;
     try {
       switch (message.t) {
         case "watch":
-          return await this.#watch(message.conv, message.from);
-        case "unwatch": {
-          const watch = this.#watches.get(message.conv);
-          this.#watches.delete(message.conv);
-          await watch?.stop();
-          return;
-        }
+          return await this.#serially(() => this.#watch(message.conv, message.from));
+        case "unwatch":
+          return await this.#serially(async () => {
+            const watch = this.#watches.get(message.conv);
+            this.#watches.delete(message.conv);
+            await watch?.stop();
+          });
         case "submit": {
-          if (this.#role === "readonly") {
-            this.send({ t: "push", topic: "error", data: { message: "read-only callers cannot drive the factory", request: message.t } });
-            return;
-          }
           // a settings file edited by hand a moment ago must already apply to the run this message starts
           await this.#factory.settings.apply();
-          const content = this.#input(message.content);
+          const content = await this.#input(message.content);
           const conversation = await this.#conversation(message.conv);
           await conversation.submit(
             { type: "input", content, whenBusy: message.whenBusy ?? "followUp" },
             context,
           );
-          return;
-        }
-        case "interrupt": {
-          if (this.#role === "readonly") {
-            this.send({ t: "push", topic: "error", data: { message: "read-only callers cannot drive the factory", request: message.t } });
-            return;
-          }
-          await this.#factory.settings.apply();
-          const content = this.#input(message.content);
-          const conversation = await this.#conversation(message.conv);
-          await this.#stop(conversation);
-          await conversation.submit({ type: "input", content }, context);
+          await this.#factory.rooms.answeredInChat(this.#factory.harness, context, conversation.id as ConversationId);
           return;
         }
         case "abort":
-          if (this.#role === "readonly") {
-            this.send({ t: "push", topic: "error", data: { message: "read-only callers cannot drive the factory", request: message.t } });
-            return;
-          }
           await this.#stop(await this.#conversation(message.conv));
           return;
         case "continue": {
-          if (this.#role === "readonly") {
-            this.send({ t: "push", topic: "error", data: { message: "read-only callers cannot drive the factory", request: message.t } });
-            return;
-          }
           await this.#factory.settings.apply();
           await (await this.#conversation(message.conv)).submit({ type: "continue" }, context);
           return;
         }
         case "dismiss-failure": {
-          if (this.#role === "readonly") {
-            this.send({ t: "push", topic: "error", data: { message: "read-only callers cannot drive the factory", request: message.t } });
-            return;
-          }
           const conversation = await this.#conversation(message.conv);
           await this.#factory.harness.commit(async (tx) => {
             const live = await tx.doc(LiveDoc, conversation.id);
@@ -221,13 +176,12 @@ class Client {
           return;
         }
         case "rpc": {
-          const caller: OperationAccess = this.#role === "readonly" ? "read" : "write";
           try {
-            this.send({ t: "rpc", id: message.id, ok: true, result: (await this.#operations.callFromBrowser(message.method, message.params, caller)) ?? null });
+            const result = this.#as === undefined ? await this.#operations.callFromBrowser(message.method, message.params) : await this.#callAs(this.#as, message.method, message.params);
+            this.send({ t: "rpc", id: message.id, ok: true, result: result ?? null });
           } catch (error) {
             let code: RpcErrorCode | undefined;
             if (error instanceof ExtensionOffError) code = "extension-off";
-            else if (error instanceof ReadOnlyAccessError) code = "read-only";
             this.send({ t: "rpc", id: message.id, ok: false, error: (error as Error).message, ...(code ? { code } : {}) });
           }
           return;
@@ -239,40 +193,25 @@ class Client {
     }
   }
 
-  #termCommand(message: TermClientMessage): void {
-    switch (message.t) {
-      case "term.open":
-        this.#termAttached = true;
-        this.#terminals.attach(this.#term, { cols: message.cols, rows: message.rows });
-        return;
-      case "term.input":
-        this.#terminals.input(message.data);
-        return;
-      case "term.resize":
-        this.#terminals.resize(message.cols, message.rows);
-        return;
-      case "term.close":
-        if (this.#termAttached) this.#terminals.detach(this.#term);
-        this.#termAttached = false;
-        return;
-    }
-  }
-
-  #input(content: unknown): UserInput {
+  async #input(content: unknown): Promise<UserInput> {
     const wire = parseSubmitWireContent(content);
     if (wire === undefined || isEmptySubmitWire(wire)) throw new Error("submit content is empty or invalid");
-    return humanInput(this.#workspace, this.#captures, this.#factory.effective.settings.skillsDir, wire);
+    return await humanInput(this.#workspace, this.#captures, this.#factory.effective.settings.skillsDir, wire);
   }
 
   /**
-   * An aborted run leaves its input unanswered in the model's context (pi-ai drops the aborted partial answer), so a
-   * plain follow-up would make the model answer the stopped request first. Close it with a note the model reads.
+   * Stop ends the run in progress and keeps the inbox: `Conversation.abort()` also withdraws every queued input, so
+   * abort the run task instead (its tools and helpers go with it). An aborted run leaves its input unanswered in the
+   * model's context (pi-ai drops the aborted partial answer), so a plain follow-up would make the model answer the
+   * stopped request first. Close it with a note the model reads.
    */
   async #stop(conversation: Conversation): Promise<void> {
     const live = () => this.#factory.harness.snapshot(LiveDoc, conversation.id, context);
-    const wasBusy = (await live())?.run !== undefined;
-    await conversation.abort(context);
-    if (wasBusy && (await live())?.runFailure?.reason === "aborted") {
+    const run = (await live())?.run;
+    if (run === undefined) return;
+    await this.#factory.harness.abortTask(run.taskId, context);
+    await conversation.waitForIdle(context);
+    if ((await live())?.runFailure?.reason === "aborted") {
       await conversation.submit({ type: "write", entry: { kind: INTERRUPTED_ENTRY_KIND, model: [{ role: "user", content: INTERRUPTED_NOTE, timestamp: Date.now() }] } }, context);
     }
   }
@@ -282,6 +221,12 @@ class Client {
     const conversation = await this.#factory.harness.conversation(conv as never, context);
     if (!conversation) throw new Error(`no conversation ${conv}`);
     return conversation;
+  }
+
+  #serially(task: () => Promise<void>): Promise<void> {
+    const run = this.#watching.then(task);
+    this.#watching = run.catch(() => undefined);
+    return run;
   }
 
   async #watch(conv: number | "root", from: number | undefined): Promise<void> {

@@ -22,7 +22,7 @@ export function mergeCompactionPolicy(
  * Shrink absolute compaction thresholds until they fit `contextWindow`. Returns `base` unchanged when already
  * coherent (same reference for large windows with default-sized bases).
  */
-export function fitCompaction(base: CompactionPolicy, contextWindow: number): CompactionPolicy {
+function fitCompaction(base: CompactionPolicy, contextWindow: number): CompactionPolicy {
   const w = Math.floor(contextWindow);
   if (!Number.isFinite(w) || w <= 0) return base;
 
@@ -54,7 +54,7 @@ export function fitCompaction(base: CompactionPolicy, contextWindow: number): Co
   };
 }
 
-export function buildCompactionOverrides(
+function buildCompactionOverrides(
   models: Iterable<CatalogModel>,
   base: CompactionPolicy,
 ): Readonly<Record<string, Partial<CompactionPolicy>>> {
@@ -74,7 +74,7 @@ export function buildCompactionOverrides(
   return overrides;
 }
 
-export function compactionBaseKey(base: Settings["compaction"]): string {
+function compactionBaseKey(base: Settings["compaction"]): string {
   return `${base.enabled}|${base.reserveTokens}|${base.keepRecentTokens}|${base.backgroundTokens}`;
 }
 

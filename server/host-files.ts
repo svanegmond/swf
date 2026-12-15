@@ -1,10 +1,10 @@
-import { mkdirSync, readFileSync, statSync } from "node:fs";
-import { basename, dirname } from "node:path";
+import { readFileSync, statSync } from "node:fs";
+import { basename } from "node:path";
 import { atomicWrite } from "./fsutil.ts";
 import { PathRoot } from "./path-root.ts";
 
 /** The most bytes a module moves in or out of the workspace in one call: Gmail attachments and Drive multipart uploads both stop near here. */
-export const MAX_FILE_BYTES = 5 * 1024 * 1024;
+const MAX_FILE_BYTES = 5 * 1024 * 1024;
 
 // .swf holds settings (credentials among them) and the factory database; .git holds history. A module never reads or writes them.
 const blocked = (segment: string) => segment === ".swf" || segment === ".git" || segment.startsWith("factory.sqlite");
@@ -32,7 +32,6 @@ export function hostFiles(workspace: string): HostFiles {
     write(path, content) {
       const { abs, rel } = root.resolve(path);
       if (content.length > MAX_FILE_BYTES) throw tooBig(rel, content.length);
-      mkdirSync(dirname(abs), { recursive: true });
       atomicWrite(abs, content);
     },
   };

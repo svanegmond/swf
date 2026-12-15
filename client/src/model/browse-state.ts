@@ -2,16 +2,12 @@ import { useSyncExternalStore } from "react";
 
 /**
  * Why Browse models… is open, which decides each row's actions:
- * - `active`: Use now (the chat config) and Save to preset….
  * - `preset`: Use for <slug>, pointing that preset at the model.
  * - `new-preset`: Make preset…, naming a new preset on the model.
- * - `field`: Use, handing the ref to `onPick` (harness extension model fields).
  */
 export type BrowseTarget =
-  | { kind: "active" }
   | { kind: "preset"; slug: string }
-  | { kind: "new-preset" }
-  | { kind: "field"; label: string; onPick: (ref: string) => void };
+  | { kind: "new-preset" };
 
 let target: BrowseTarget | null = null;
 const listeners = new Set<() => void>();

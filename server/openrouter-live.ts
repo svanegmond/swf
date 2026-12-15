@@ -34,7 +34,7 @@ const ZERO_COST: ModelCost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 
  * Alias ids must still use the Messages API so pi-ai attaches `cache_control`; a bare `startsWith("anthropic/")`
  * check leaves aliases on openai-completions with no cache breakpoints (full-price input every turn).
  */
-export function isOpenRouterAnthropicId(id: string): boolean {
+function isOpenRouterAnthropicId(id: string): boolean {
   return id.startsWith("anthropic/") || id.startsWith("~anthropic/");
 }
 
@@ -47,13 +47,13 @@ function modelInput(row: Pick<CatalogRow, "inputModalities">): ModelInputModalit
 }
 
 /** Slug fallback: trim and use id when name is absent or blank. */
-export function displayName(entry: Pick<OpenRouterWireModel, "id" | "name">): string {
+function displayName(entry: Pick<OpenRouterWireModel, "id" | "name">): string {
   const trimmed = typeof entry.name === "string" ? entry.name.trim() : "";
   return trimmed.length > 0 ? trimmed : entry.id;
 }
 
 /** Parse and filter the wire response body. Throws on unexpected shape. */
-export function parseModelsJson(body: unknown): OpenRouterModelsResponse {
+function parseModelsJson(body: unknown): OpenRouterModelsResponse {
   if (typeof body !== "object" || body === null || !Array.isArray((body as { data?: unknown }).data)) {
     throw new Error("OpenRouter /models response has no data array");
   }
@@ -71,7 +71,7 @@ export function parseModelsJson(body: unknown): OpenRouterModelsResponse {
  * Map the chat entries of the wire to pi-ai chat Model records. What counts as chat and as reasoning is decided once, by the catalog row.
  * Anthropic models speak the Messages API, whose client appends /v1/messages, so their base drops the trailing /v1.
  */
-export function mapWireChatToPiModels(
+function mapWireChatToPiModels(
   entries: readonly OpenRouterWireModel[],
   baseUrl: string = OPENROUTER_DIRECT_URL,
 ): readonly Model<OpenRouterChatApi>[] {
@@ -129,7 +129,7 @@ export interface LiveOpenRouterDeps {
   readonly onUpdate?: () => void;
 }
 
-export function openRouterCatalog(mount: OpenRouterMount, deps: LiveOpenRouterDeps = {}): OpenRouterCatalog {
+function openRouterCatalog(mount: OpenRouterMount, deps: LiveOpenRouterDeps = {}): OpenRouterCatalog {
   const fetchImpl = deps.fetch ?? globalThis.fetch;
   return new OpenRouterCatalog({
     fetchBody: () => fetchModelsBody(mount, fetchImpl),
@@ -144,7 +144,7 @@ export function openRouterCatalog(mount: OpenRouterMount, deps: LiveOpenRouterDe
  * static chat baseline is intentionally empty. Image and classifier API implementations
  * are copied from the stock openrouter shell.
  */
-export function buildLiveOpenRouterProvider(mount: OpenRouterMount, catalog: OpenRouterCatalog = openRouterCatalog(mount)) {
+function buildLiveOpenRouterProvider(mount: OpenRouterMount, catalog: OpenRouterCatalog = openRouterCatalog(mount)) {
   const shellAuth = openrouterProvider().auth;
   const directKey = mount.kind === "direct" ? mount.apiKey : undefined;
   const auth =

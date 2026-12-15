@@ -1,36 +1,67 @@
-import { useState } from "react";
+import { useState, type CSSProperties } from "react";
 import type { UiConfig } from "../../../shared/config-types.ts";
+import { THEME_IDS, THEMES } from "../../../shared/themes.ts";
+import { TYPEFACE_IDS, TYPEFACES } from "../../../shared/typefaces.ts";
 import { store, useConfig } from "../store.ts";
-import { type Agent } from "../team.ts";
 import { Card, Icon, SectionHead, Switch } from "../ui.tsx";
 import { DEFAULT_BARS, PIECES, type BarName } from "../bars.tsx";
+import { PANEL_LABEL } from "../status-bar.tsx";
 import { BAR_LANES, BAR_PIECE_IDS, type BarPieceId } from "../../../shared/ui-ids.ts";
 import { setUi, useRpcError, Err } from "./settings-helpers.tsx";
-import { HotkeysEditor } from "./hotkeys-section.tsx";
 
 export function ThemeSection() {
-  const themes = useConfig("themes") ?? {};
   const ui = useConfig("ui");
   const { error, run } = useRpcError();
   return (
     <>
       <SectionHead title="Theme" />
       <div className="stack">
-        {Object.entries(themes).map(([themeName, theme]) => (
-          <Card key={themeName} data-theme-row={themeName} title={themeName} tag={ui?.theme === themeName ? "active" : undefined}
-            right={
-              <span className="row">
-                <span className="swatches theme-card" style={{ display: "flex", gap: 4 }}>
-                  {["--bg", "--bg-card", "--accent", "--fg"].map((variable) => <i key={variable} style={{ width: 20, height: 20, borderRadius: 6, border: "1px solid var(--border)", background: theme.vars?.[variable] ?? "transparent" }} />)}
+        {THEME_IDS.map((themeName) => {
+          const theme = THEMES[themeName];
+          return (
+            <Card key={themeName} data-theme-row={themeName} title={themeName} tag={ui?.theme === themeName ? "active" : undefined}
+              right={
+                <span className="row">
+                  <span className="swatches theme-card" style={{ display: "flex", gap: 4 }}>
+                    {["--bg", "--bg-card", "--accent", "--fg"].map((variable) => <i key={variable} style={{ width: 20, height: 20, borderRadius: 6, border: "1px solid var(--border)", background: theme.vars[variable] ?? "transparent" }} />)}
+                  </span>
+                  {ui?.theme === themeName ? <span className="chip" data-tone="accent">active</span> : <button className="btn sm primary" data-action="activate-theme" onClick={() => void run(setUi("theme", themeName))}>Activate</button>}
                 </span>
-                {ui?.theme === themeName ? <span className="chip" data-tone="accent">active</span> : <button className="btn sm primary" data-action="activate-theme" onClick={() => void run(setUi("theme", themeName))}>Activate</button>}
-                {ui?.theme !== themeName && themeName !== "default" && <button className="btn sm danger" onClick={() => void run(store.rpc("config_delete", { domain: "themes", key: themeName }))}>Delete</button>}
-              </span>
-            }
-          >
-            {theme.description && <div className="dim small">{theme.description}</div>}
-          </Card>
-        ))}
+              }
+            >
+              <div className="dim small">{theme.description}</div>
+            </Card>
+          );
+        })}
+        <Err text={error} />
+      </div>
+      <TypefaceSection />
+    </>
+  );
+}
+
+function TypefaceSection() {
+  const ui = useConfig("ui");
+  const { error, run } = useRpcError();
+  const active = ui?.typeface ?? "system";
+  return (
+    <>
+      <SectionHead title="Typeface" />
+      <div className="stack">
+        {TYPEFACE_IDS.map((typefaceName) => {
+          const { description, vars } = TYPEFACES[typefaceName];
+          return (
+            <Card key={typefaceName} data-typeface-row={typefaceName} title={typefaceName} tag={active === typefaceName ? "active" : undefined}
+              right={active === typefaceName ? <span className="chip" data-tone="accent">active</span> : <button className="btn sm primary" data-action="activate-typeface" onClick={() => void run(setUi("typeface", typefaceName))}>Activate</button>}
+            >
+              <div className="dim small">{description}</div>
+              {/* The sample wears the preset's own variables: `--font-prose: var(--font-ui)` must resolve to this preset's --font-ui, not the active one. */}
+              <p className="typeface-sample" style={{ ...vars, fontFamily: "var(--font-prose)" } as CSSProperties}>
+                The quick brown fox reads the room and answers in a sentence or two. <strong>Bold</strong>, <em>italic</em>, 0123456789.
+              </p>
+            </Card>
+          );
+        })}
         <Err text={error} />
       </div>
     </>
@@ -52,7 +83,7 @@ function BarsEditor({ ui }: { ui: UiConfig }) {
     void save(next);
   };
   const used = new Set(BAR_LANES.flatMap((name) => bars[name]!));
-  const labels: Record<string, string> = { global: "Global nav", pages: "Files", center: "Center", agent: "Agent" };
+  const labels: Record<string, string> = { global: "Global nav", pages: "Crew files", center: "Viewer", agent: "Talk" };
   return (
     <>
       <div className="row" style={{ margin: "22px 0 8px" }}>
@@ -119,8 +150,8 @@ function NavBars() {
         </Card>
         <Card title="Panels">
           <div className="row wrap" style={{ marginTop: 8, gap: 18 }}>
-            {(["lists", "focus", "agent"] as const).map((panel) => (
-              <label key={panel} className="row"><Switch checked={ui.panels[panel]} data-ui-panel={panel} onChange={(next) => void run(setUi(`panels.${panel}`, next))} /> {panel === "lists" ? "Files" : panel === "focus" ? "File" : "Agent"} panel</label>
+            {(["lists", "agent", "focus"] as const).map((panel) => (
+              <label key={panel} className="row"><Switch checked={ui.panels[panel]} data-ui-panel={panel} onChange={(next) => void run(setUi(`panels.${panel}`, next))} /> {PANEL_LABEL[panel]} panel</label>
             ))}
           </div>
         </Card>
@@ -151,7 +182,7 @@ export function ChromeSection() {
     <>
       <SectionHead title="Interface" />
       <NavBars />
-      <HotkeysEditor />
     </>
   );
 }
+

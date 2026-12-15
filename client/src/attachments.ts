@@ -2,25 +2,15 @@
 
 import type { ChatSubmitPayload } from "../../shared/protocol.ts";
 import {
-  CHAT_IMAGE_PATH,
-  MAX_CHAT_IMAGE_BYTES,
   CHAT_IMAGE_POLICY,
   mimeTypeForChatImagePath,
   assertChatAttachmentPath,
   assertNoAttachmentPathLines,
 } from "../../shared/chat-attachments.ts";
 
-export {
-  CHAT_IMAGE_PATH,
-  MAX_CHAT_IMAGE_BYTES,
-  CHAT_IMAGE_POLICY,
-  mimeTypeForChatImagePath,
-  assertChatAttachmentPath,
-};
-
 const ID = /^[A-Za-z0-9_-]{8,64}$/;
 
-export type ChatImagePlan = { ok: true; path: string; name: string } | { ok: false; reason: string };
+type ChatImagePlan = { ok: true; path: string; name: string } | { ok: false; reason: string };
 
 export function createChatAttachmentId(random: Pick<Crypto, "getRandomValues"> = crypto): string {
   const bytes = random.getRandomValues(new Uint8Array(16));
@@ -31,8 +21,7 @@ export function planChatImage(file: { name: string; size: number; head: Uint8Arr
   const name = displayName(file.name);
   if (!ID.test(id)) return { ok: false, reason: "bad attachment id" };
   if (file.size <= 0) return { ok: false, reason: `${name} is empty. Attach ${CHAT_IMAGE_POLICY}.` };
-  if (file.size > MAX_CHAT_IMAGE_BYTES) return { ok: false, reason: `${name} is too large. Attach ${CHAT_IMAGE_POLICY}.` };
-  const ext = sniff(file.head);
+  const ext = sniffImage(file.head);
   if (!ext) return { ok: false, reason: `${name} is not an image. Attach ${CHAT_IMAGE_POLICY}.` };
   return { ok: true, path: `attachments/${id}.${ext}`, name };
 }
@@ -52,7 +41,8 @@ function displayName(name: string): string {
   return base.slice(0, 120);
 }
 
-function sniff(head: Uint8Array): "png" | "jpg" | "gif" | "webp" | undefined {
+/** The image type the first bytes say, or undefined when they are not a PNG, JPEG, GIF or WebP. */
+function sniffImage(head: Uint8Array): "png" | "jpg" | "gif" | "webp" | undefined {
   if (head.length >= 8 && head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47) return "png";
   if (head.length >= 3 && head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff) return "jpg";
   if (head.length >= 6 && head[0] === 0x47 && head[1] === 0x49 && head[2] === 0x46 && head[3] === 0x38 && (head[4] === 0x37 || head[4] === 0x39) && head[5] === 0x61) return "gif";

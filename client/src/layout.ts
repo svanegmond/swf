@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 /** Below this width the shell shows one panel at a time. Desktop multi-panel layout is unchanged. */
-export const NARROW_MAX_WIDTH = 720;
+const NARROW_MAX_WIDTH = 720;
 
 type Media = {
   matches: boolean;

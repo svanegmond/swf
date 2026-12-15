@@ -7,7 +7,7 @@ import { Icon } from "../ui.tsx";
 
 type Phase = { kind: "editing" } | { kind: "sending" } | { kind: "sent"; receipt: SendReceipt } | { kind: "failed"; error: string };
 
-export function SendPanel({ branch, onClose }: { branch: BranchNode; onClose: () => void }) {
+function SendPanel({ branch, onClose }: { branch: BranchNode; onClose: () => void }) {
   const { items } = useConv(branch.conversationId);
   const [draft, setDraft] = useState(() => ({ answer: latestAnswer(items, branch.prompt), note: "", nonce: crypto.getRandomValues(new Uint32Array(4)).join("-") }));
   const [phase, setPhase] = useState<Phase>({ kind: "editing" });

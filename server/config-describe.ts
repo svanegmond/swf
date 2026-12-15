@@ -1,20 +1,12 @@
-import { MODEL_FIELD, type ConfigField, type ConfigFieldKind, type DomainDescription } from "../shared/config-fields.ts";
-import type { Domain } from "../shared/domains.ts";
-import { CronSchema, SettingsSchema, ThemeSchema, UiSchema } from "./config-schema.ts";
+import { type ConfigField, type ConfigFieldKind, type DomainDescription } from "../shared/config-fields.ts";
+import { DOMAIN_FILES, type Domain } from "../shared/domains.ts";
+import { CronSchema, SettingsSchema, UiSchema } from "./config-schema.ts";
 
 type JsonSchema = Record<string, unknown>;
-
-const DOMAIN_FILES: Record<Domain, string> = {
-  settings: ".swf/settings.json",
-  cron: ".swf/cron.json",
-  themes: ".swf/themes/<name>.json",
-  ui: ".swf/ui.json",
-};
 
 const DOMAIN_SCHEMAS: Record<Domain, JsonSchema> = {
   settings: SettingsSchema as JsonSchema,
   cron: CronSchema as JsonSchema,
-  themes: ThemeSchema as JsonSchema,
   ui: UiSchema as JsonSchema,
 };
 
@@ -40,10 +32,6 @@ function fieldDescription(schema: JsonSchema, key: string): string {
   return text;
 }
 
-function isModel(schema: JsonSchema | undefined): boolean {
-  return schema?.[MODEL_FIELD] === true;
-}
-
 function pushLeaf(schema: JsonSchema, key: string, optional: boolean, fields: ConfigField[]): void {
   fields.push({
     key,
@@ -51,7 +39,6 @@ function pushLeaf(schema: JsonSchema, key: string, optional: boolean, fields: Co
     description: fieldDescription(schema, key),
     optional,
     ...(Array.isArray(schema.enum) ? { values: schema.enum as ConfigField["values"] } : {}),
-    ...(isModel(schema) ? { model: true as const } : {}),
   });
 }
 
@@ -99,7 +86,6 @@ function describeProperty(schema: JsonSchema, key: string, optional: boolean, fi
       optional,
       item: itemKind,
       ...(Array.isArray(items?.enum) ? { values: items.enum as ConfigField["values"] } : {}),
-      ...(isModel(schema) || isModel(items) ? { model: true as const } : {}),
     });
     return;
   }

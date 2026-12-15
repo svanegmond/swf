@@ -1,5 +1,22 @@
-import type { ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 import { Icon } from "../ui.tsx";
+
+/** Open states of one transcript's disclosures, so a row that remounts (virtualised, or the list re-keyed) keeps what the reader opened. */
+export const DisclosureStateContext = createContext<{ values: Map<string, boolean>; conv: number } | null>(null);
+
+/** `[open, toggle]` for the disclosure `key` in the shown transcript; closed unless the reader opened it. */
+export function useRememberedOpen(key: string): [boolean, () => void] {
+  const state = useContext(DisclosureStateContext);
+  const full = `${state?.conv ?? 0}:${key}`;
+  const [open, setOpen] = useState(state?.values.get(full) ?? false);
+  return [
+    open,
+    () => {
+      state?.values.set(full, !open);
+      setOpen(!open);
+    },
+  ];
+}
 
 /** One disclosure chrome for thinking and tools: twistie always present. */
 export function Disclose({
@@ -34,35 +51,24 @@ export function Disclose({
   );
 }
 
-/** Collapsed strip tally: "✓9 · ✗1". Lone single outcomes stay "✓" / "✗". */
-export function toolOutcomeMarks(ok: number, bad: number): string {
-  const total = ok + bad;
-  const parts: string[] = [];
-  if (ok > 0) parts.push(total === 1 ? "✓" : `✓${ok}`);
-  if (bad > 0) parts.push(total === 1 ? "✗" : `✗${bad}`);
-  return parts.join(" · ");
-}
+/** The most characters a collapsed head quotes: whole sentences are added until this is passed; one longer first sentence is cut to it. */
+const PREVIEW_CHARS = 300;
 
-/** Faint one-to-two-line excerpt for a collapsed thinking row. */
-export function thinkingPreview(text: string, maxLines = 2, maxChars = 140): string {
-  const lines = text
-    .trim()
-    .split(/\n/)
-    .map((line) => line.trim().replace(/\s+/g, " "))
-    .filter((line) => line !== "")
-    .slice(0, maxLines);
-  if (lines.length === 0) return "";
-  let budget = maxChars;
+const sentences = new Intl.Segmenter("en", { granularity: "sentence" });
+
+/** The opening sentences of a text on one flowing line, for a collapsed head. */
+export function sentencePreview(text: string, cap = PREVIEW_CHARS): string {
   const out: string[] = [];
-  for (const line of lines) {
-    if (budget <= 1) break;
-    if (line.length <= budget) {
-      out.push(line);
-      budget -= line.length + 1;
-      continue;
+  let length = 0;
+  for (const line of text.split("\n")) {
+    for (const { segment } of sentences.segment(line)) {
+      const sentence = segment.trim().replace(/\s+/g, " ");
+      if (sentence === "") continue;
+      if (out.length === 0 && sentence.length > cap) return `${sentence.slice(0, cap - 1)}…`;
+      out.push(sentence);
+      length += sentence.length + 1;
+      if (length >= cap) return out.join(" ");
     }
-    out.push(`${line.slice(0, Math.max(1, budget - 1))}…`);
-    break;
   }
-  return out.join("\n");
+  return out.join(" ");
 }

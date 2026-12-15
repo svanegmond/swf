@@ -1,10 +1,9 @@
-import { copyJson, type Context } from "@earendil-works/chord";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
+import { copyJson } from "@earendil-works/chord/json";
 import {
   AgentDoc,
   defineDoc,
   LiveDoc,
-  ROOT_CONVERSATION_ID,
   type ConversationId,
   type Cursor,
   type EntryId,
@@ -15,12 +14,14 @@ import {
   BRANCH_SEND_KIND,
   type BranchArgs,
   type BranchResult,
+  type RewriteResult,
   type BranchNode,
   type BranchTree,
   type RootNode,
   type SendArgs,
   type SendReceipt,
 } from "../shared/branches.ts";
+import type { SubmitWireContent } from "../shared/protocol.ts";
 import { humanInput } from "./chat-submit.ts";
 import { textOf } from "./message-text.ts";
 import { AgentRoots, agentRootOf, archiveAgentRoot, resolveSpawnEntry, ensureAgentRootsDoc, watchAgentRoots } from "./agent-roots.ts";
@@ -29,12 +30,14 @@ import type { InputCaptures } from "./input-captures.ts";
 import { TeamAgents } from "./team.ts";
 import type { WorkspaceService } from "./workspace.ts";
 
-export type BranchFacts = Readonly<{
+type BranchFacts = Readonly<{
   kind: BranchArgs["kind"];
   anchor: EntryId;
-  requestId: string;
-  source?: ConversationId;
-  logicalSource?: ConversationId;
+  /** The submission in this conversation that opened it; absent for a replaced mainline, which has `prompt` instead. */
+  requestId?: string;
+  /** For a mainline a rewrite replaced: the prompt entry in this conversation that the rewrite dropped. */
+  prompt?: EntryId;
+  source: ConversationId;
   archived?: boolean;
 }>;
 
@@ -49,17 +52,6 @@ export const Branches = defineDoc<Record<string, BranchFacts>>({
 
 const LABEL_MAX = 42;
 const ownerless = { ownership: { kind: "ownerless" } } as const;
-
-async function sourceOf(tx: Tx, id: ConversationId, facts: BranchFacts): Promise<ConversationId> {
-  const source = facts.source ?? (await tx.conversation(id))?.parent?.conversationId ?? facts.logicalSource;
-  if (source === undefined) throw new Error(`branch ${id} has neither a durable parent nor a logical source`);
-  return source;
-}
-
-async function branchOf(tx: Tx, id: ConversationId): Promise<{ facts: BranchFacts; source: ConversationId } | undefined> {
-  const facts = (await tx.doc(Branches))[id];
-  return facts === undefined ? undefined : { facts, source: await sourceOf(tx, id, facts) };
-}
 
 function labelFrom(text: string): string {
   const flat = text.replace(/\s+/g, " ").trim();
@@ -124,7 +116,7 @@ export class BranchService {
   }
 
   async branch(args: BranchArgs, source: ConversationId): Promise<BranchResult> {
-    const content = humanInput(this.#workspace, this.#captures, this.#effective.settings.skillsDir, args.content);
+    const content = await humanInput(this.#workspace, this.#captures, this.#effective.settings.skillsDir, args.content);
     const { id, facts } = await this.#harness.commit(async (tx) => {
       const record = await tx.conversation(source);
       if (record === undefined) throw new Error(`no conversation ${source}`);
@@ -139,29 +131,83 @@ export class BranchService {
       return { id: target.id, facts };
     }, BACKGROUND_CONTEXT);
 
-    // Opening submit must use a Conversation handle from outside this commit; handle.submit(tx) must precede
+    // Opening submit must use a Conversation handle from outside this commit; handle.admit(tx) must precede
     // table writes (pi-durable ReadAfterWrite). Fork/create and submit cannot share one Harness.commit.
     const target = await this.#harness.conversation(id, BACKGROUND_CONTEXT);
     if (target === undefined) throw new Error(`no branch target ${id}`);
     const requestId = `branch:${id}`;
     await this.#harness.commit(async (tx) => {
-      await target.submit(tx, { type: "input", content, requestId });
+      await target.admit(tx, { type: "input", content, requestId });
       (await tx.doc(Branches))[id] = { ...facts, requestId };
     }, BACKGROUND_CONTEXT);
     return { conv: id };
   }
 
+  /**
+   * Rewind a seat's mainline to just before one of its user prompts and continue with `content` there. pi-durable
+   * conversations are append-only, so this forks the mainline before the prompt, points the seat (`TeamAgents`) at the
+   * fork, and keeps the old conversation, tail and all, as an archived edit branch of the new one. A conversation id
+   * the seat held before (rooms, inboxes, helpers) still resolves to the seat through that branch.
+   * `swapped` runs after the seat points at the new conversation and before the replacement is admitted: the run starts
+   * with the seat's current config and, for Lead, the new root.
+   */
+  async rewrite(args: { conv: ConversationId; prompt: number; content: SubmitWireContent }, swapped: (result: RewriteResult) => Promise<void>): Promise<RewriteResult> {
+    const { conv: old } = args;
+    const edit: BranchArgs = { kind: "edit", prompt: args.prompt, content: args.content };
+    const content = await humanInput(this.#workspace, this.#captures, this.#effective.settings.skillsDir, args.content);
+    const seatOf = async (tx: Tx): Promise<string> => {
+      const handle = Object.entries(await tx.doc(TeamAgents)).find(([, id]) => id === old)?.[0];
+      if (handle === undefined) throw new Error(`conversation ${old} is not a seat's current mainline`);
+      return handle;
+    };
+    // Check before stopping anything: a bad prompt id must not cost the seat its run.
+    await this.#harness.commit(async (tx) => {
+      await seatOf(tx);
+      await forkPoint(tx, old, edit);
+    }, BACKGROUND_CONTEXT);
+    const source = await this.#harness.conversation(old, BACKGROUND_CONTEXT);
+    if (source === undefined) throw new Error(`no conversation ${old}`);
+    // Stop the run and withdraw the queue: the old conversation must not keep answering as the seat.
+    await source.abort(BACKGROUND_CONTEXT);
+
+    const { id, handle } = await this.#harness.commit(async (tx) => {
+      const handle = await seatOf(tx);
+      const { anchor, cutoff } = await forkPoint(tx, old, edit);
+      const agent = cutoff === undefined ? copyJson(await tx.doc(AgentDoc, old)) : undefined;
+      const target = cutoff === undefined ? await tx.createConversation(ownerless) : await tx.forkConversation(old, cutoff, ownerless);
+      if (agent !== undefined) Object.assign(await tx.doc(AgentDoc, target.id), agent);
+      (await tx.doc(TeamAgents))[handle] = target.id;
+      // anchor is provisional: the replacing prompt does not exist until the admit below, which then corrects it
+      (await tx.doc(Branches))[old] = { kind: "edit", anchor, prompt: anchor, source: target.id, archived: true };
+      return { id: target.id, handle };
+    }, BACKGROUND_CONTEXT);
+
+    // admit needs a handle from outside the commit that created the conversation (see branch())
+    const target = await this.#harness.conversation(id, BACKGROUND_CONTEXT);
+    if (target === undefined) throw new Error(`no rewrite target ${id}`);
+    await swapped({ conv: id, previous: old, handle });
+    const requestId = `rewrite:${id}`;
+    await this.#harness.commit((tx) => target.admit(tx, { type: "input", content, requestId }), BACKGROUND_CONTEXT);
+    await this.#harness.commit(async (tx) => {
+      const submission = await tx.submissionByRequest(id, requestId);
+      if (submission?.entry === undefined) throw new Error(`rewrite prompt for conversation ${id} was not admitted`);
+      const branches = await tx.doc(Branches);
+      branches[old] = { ...branches[old]!, anchor: submission.entry };
+    }, BACKGROUND_CONTEXT);
+    return { conv: id, previous: old, handle };
+  }
+
   async send({ conv, nonce, answer, note }: SendArgs & { conv: ConversationId; nonce: string }): Promise<SendReceipt> {
     const sourceId = await this.#harness.commit(async (tx) => {
-      const branch = await branchOf(tx, conv);
-      if (branch === undefined) throw new Error(`conversation ${conv} is not a branch`);
-      return branch.source;
+      const facts = (await tx.doc(Branches))[conv];
+      if (facts === undefined) throw new Error(`conversation ${conv} is not a branch`);
+      return facts.source;
     }, BACKGROUND_CONTEXT);
     const source = await this.#harness.conversation(sourceId, BACKGROUND_CONTEXT);
     if (source === undefined) throw new Error(`no conversation ${sourceId}`);
     const trimmed = note?.trim();
     const content = this.#captures.redact(trimmed ? `**Note:** ${trimmed}\n\n${answer}` : answer);
-    const id = await this.#harness.commit((tx) => source.submit(tx, {
+    const id = await this.#harness.commit((tx) => source.admit(tx, {
       type: "input",
       content,
       requestId: `branch-send:${conv}:${nonce}`,
@@ -178,9 +224,9 @@ export class BranchService {
 
   promptVars(id: ConversationId, context: Context): Promise<Record<string, string> | undefined> {
     return this.#harness.commit(async (tx) => {
-      const branch = await branchOf(tx, id);
-      if (branch === undefined) return undefined;
-      const { facts: { kind, anchor }, source } = branch;
+      const facts = (await tx.doc(Branches))[id];
+      if (facts === undefined) return undefined;
+      const { kind, anchor, source } = facts;
       const asideNote = kind === "aside"
         ? ` Conversation ${source} is still handling the last request before your side question; do not carry it out. Answer only the side question.`
         : "";
@@ -210,8 +256,9 @@ export class BranchService {
       const rows: BranchRow[] = [];
       for (const [key, facts] of Object.entries(await tx.doc(Branches))) {
         const id = Number(key) as ConversationId;
-        const submission = await tx.submissionByRequest(id, facts.requestId);
-        const prompt = submission?.entry === undefined ? undefined : await tx.entry(submission.entry);
+        const submission = facts.requestId === undefined ? undefined : await tx.submissionByRequest(id, facts.requestId);
+        const promptId = facts.prompt ?? submission?.entry;
+        const prompt = promptId === undefined ? undefined : await tx.entry(promptId);
         if (prompt === undefined) continue;
         if (facts.archived) {
           hasArchived = true;
@@ -222,7 +269,7 @@ export class BranchService {
           id,
           kind: facts.kind,
           anchor: facts.anchor,
-          source: await sourceOf(tx, id, facts),
+          source: facts.source,
           prompt: prompt.id,
           label: labelFrom(textOf(prompt.model?.[0])),
           anchorLabel: anchor === undefined ? "untitled" : labelFrom(textOf(anchor.model?.[0])),
@@ -285,17 +332,18 @@ export class BranchService {
         });
       }
       agentRoots.sort((left, right) => left.conversationId - right.conversationId);
+      const leadId = teamIndex.lead!;
       const lead: RootNode = {
-        conversationId: ROOT_CONVERSATION_ID,
+        conversationId: leadId,
         kind: "root",
         label: "Lead",
         handle: "lead",
-        children: childrenOf(ROOT_CONVERSATION_ID),
-        ...(await latestEntryOf(tx, ROOT_CONVERSATION_ID as ConversationId)),
+        children: childrenOf(leadId),
+        ...(await latestEntryOf(tx, leadId)),
       };
       const branchIds: ConversationId[] = rows.map((row) => row.id as ConversationId);
       const rootIds: ConversationId[] = [
-        ROOT_CONVERSATION_ID as ConversationId,
+        leadId,
         ...memberRoots.map((root) => root.conversationId as ConversationId),
         ...agentRoots.map((root) => root.conversationId as ConversationId),
         ...branchIds,
@@ -318,15 +366,10 @@ export class BranchService {
     }, BACKGROUND_CONTEXT);
   }
 
-  /** Starts the facts document, backfills missing branch sources, and returns its durable watch. */
+  /** Starts the facts document and returns its durable watch. */
   async watch() {
     await this.#harness.commit(async (tx) => {
-      const branches = await tx.doc(Branches);
-      for (const [key, facts] of Object.entries(branches)) {
-        if (facts.source === undefined) {
-          branches[key] = { ...facts, source: await sourceOf(tx, Number(key) as ConversationId, facts) };
-        }
-      }
+      await tx.doc(Branches);
       await tx.doc(AgentRoots);
     }, BACKGROUND_CONTEXT);
     const feed = await this.#harness.watchDoc(Branches, BACKGROUND_CONTEXT);

@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const SERVICE = "dev";
-export const PROJECT_DEFAULT = "swf-browser";
+export const PROJECT_DEFAULT = "swf-dev";
 const PROJECT_NAME = /^[a-z0-9][a-z0-9_-]{0,40}$/;
 const UP_TIMEOUT_MS = 300_000;
 
@@ -71,7 +71,7 @@ export function failureText(error, { markerName, mountDir } = {}) {
     return "Docker is not available. Start Docker Desktop or Colima, then retry.";
   }
   if (/executable file not found|chromium: not found/i.test(blob)) {
-    return "Chromium is not in the dev image. The next tool call rebuilds; if this persists, check container/Dockerfile.";
+    return "Chromium is not in the browser image. The next tool call rebuilds; if this persists, check container/Dockerfile.";
   }
   if (markerName && mountDir && blob.includes(markerName) && /No such file or directory/i.test(blob)) {
     return `Marker ${mountDir}/${markerName} is missing in the mount.`;

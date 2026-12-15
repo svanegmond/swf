@@ -47,7 +47,8 @@ function LeafView({ block }: { block: SurfaceLeaf }) {
   }
 }
 
-function BlockView({ block }: { block: SurfaceBlock }) {
+/** One Agent surface block; the collection Detail draws its text, heading, markdown, status, callout and section blocks with it too. */
+export function SurfaceBlockView({ block }: { block: SurfaceBlock }) {
   if (block.kind !== "section") return <LeafView block={block} />;
   return (
     <section className="card stack" data-surface-section>
@@ -68,7 +69,7 @@ export function SurfaceDocument({ document }: { document: AgentSurfacePush }) {
   }
   return (
     <div className="stack" data-surface="document">
-      {document.blocks.map((block, index) => <BlockView key={index} block={block} />)}
+      {document.blocks.map((block, index) => <SurfaceBlockView key={index} block={block} />)}
     </div>
   );
 }

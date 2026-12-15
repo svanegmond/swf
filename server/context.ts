@@ -1,10 +1,10 @@
 import type { Message } from "@earendil-works/pi-ai";
-import { LiveDoc, type Cursor } from "@earendil-works/pi-durable";
+import { LiveDoc, type Conversation, type Cursor } from "@earendil-works/pi-durable";
 import type { Factory } from "./factory.ts";
 import { context } from "./factory.ts";
 import { mergeCompactionPolicy } from "./compaction-fit.ts";
 
-export type ContextInfo = {
+type ContextInfo = {
   model: { provider: string; modelId: string } | null;
   /** Tokens in the context the next request would send: the last response's usage plus an estimate for newer messages. */
   tokens: number;
@@ -16,6 +16,20 @@ export type ContextInfo = {
 };
 
 const estimate = (message: Message): number => Math.ceil(JSON.stringify((message as { content?: unknown }).content ?? "").length / 4);
+
+/** Tokens in the context the next request would send: the last response's usage plus an estimate for newer messages. */
+export async function contextTokens(conversation: Pick<Conversation, "context">): Promise<number> {
+  const view = await conversation.context(context);
+  let tokens = 0;
+  let sinceUsage = 0;
+  for (const message of view.messages) {
+    if (message.role === "assistant" && message.usage?.totalTokens) {
+      tokens = message.usage.totalTokens;
+      sinceUsage = 0;
+    } else sinceUsage += estimate(message);
+  }
+  return tokens === 0 ? sinceUsage : tokens + sinceUsage;
+}
 
 /** Context usage and manual compaction for one conversation (root by default): the one implementation behind the `context_*` operations. */
 export class ContextService {
@@ -36,17 +50,7 @@ export class ContextService {
     const { harness, models, harnessCompaction } = this.#factory;
     const conversation = await this.#conversation(conv);
     const agent = await conversation.agent(context);
-    const view = await conversation.context(context);
-    let tokens = 0;
-    let sinceUsage = 0;
-    for (const message of view.messages) {
-      if (message.role === "assistant" && message.usage?.totalTokens) {
-        tokens = message.usage.totalTokens;
-        sinceUsage = 0;
-      } else sinceUsage += estimate(message);
-    }
-    if (tokens === 0) tokens = sinceUsage;
-    else tokens += sinceUsage;
+    const tokens = await contextTokens(conversation);
     const model = agent.model ? models.getModel(agent.model.provider, agent.model.modelId) : undefined;
     const contextWindow = model?.contextWindow ?? null;
     const live = (await harness.snapshot(LiveDoc, conversation.id, context)) ?? {};

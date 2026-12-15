@@ -67,7 +67,7 @@ export default (sdk) => {
             }
             if (Object.keys(tools).length === 0) return undefined;
             const headline = prompt.split("\n")[0].slice(0, 140);
-            return { tasks: [sdk.runEndTask(Post, { headline, prompt: prompt.slice(0, 1000), tools, answer: answer.slice(0, 1500), finishedAt: new Date().toISOString() })] };
+            return { tasks: [sdk.hookTask(Post, { headline, prompt: prompt.slice(0, 1000), tools, answer: answer.slice(0, 1500), finishedAt: new Date().toISOString() })] };
           },
         }),
       ],

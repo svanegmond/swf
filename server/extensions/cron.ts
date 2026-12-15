@@ -1,4 +1,4 @@
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import { spawn } from "node:child_process";
 import {
   type Conversation,
@@ -8,14 +8,14 @@ import {
   defineExtension,
   defineTask,
   type Harness,
-  ROOT_CONVERSATION_ID,
   type Tx,
 } from "@earendil-works/pi-durable";
 import { num, opt, str, unknown } from "@earendil-works/pi-schema";
 import type { ConfigStore, CronJob } from "../config.ts";
 import { agentTask, operation, type Operation } from "../operations.ts";
 import type { EffectiveSettings } from "../effective-settings.ts";
-import { dueSlot, nextDue } from "../schedule.ts";
+import { fill } from "../prompt-text.ts";
+import { dueSlot, nextDue } from "../../shared/schedule.ts";
 import { TeamAgents } from "../team.ts";
 
 const CRON_CHILD_INSTRUCTIONS =
@@ -39,7 +39,7 @@ export type CronRun = {
   requestId?: string;
 };
 /** What the UI's "View all" and "Last run" read: newest runs last, capped. */
-export const CronHistory = defineDoc<{ runs: CronRun[]; streaks: Record<string, number> }>({
+const CronHistory = defineDoc<{ runs: CronRun[]; streaks: Record<string, number> }>({
   kind: "swf.cron-history",
   version: 1,
   scope: "conversation",
@@ -49,18 +49,18 @@ export const CronHistory = defineDoc<{ runs: CronRun[]; streaks: Record<string, 
   checkpointWhen: () => true,
 });
 
-export const CRON_REPORT_KIND = "swf.cron-report";
+const CRON_REPORT_KIND = "swf.cron-report";
 /** A job's prompt as it lands in its Run as agent's own conversation. */
-export const CRON_RUN_KIND = "swf.cron-run";
+const CRON_RUN_KIND = "swf.cron-run";
 
-export type CronReportData = {
+type CronReportData = {
   job: string;
   conversationId: number;
   requestId: string;
   message: string;
 };
 
-export type AdmitInput = {
+type AdmitInput = {
   job: string;
   spec: CronJob;
   slot: number;
@@ -73,28 +73,30 @@ export type AdmitInput = {
 
 type AdmitState = { phase: "open" } | { phase: "prompt"; conversationId: number; preconditionStdout: string };
 
-/** Fill {{NAME}} placeholders: job vars first, then NOW, SLOT, SINCE, JOB, PRECONDITION. Unknown placeholders stay as written. */
+/** Fill {{NAME}} placeholders: job vars first, then NOW, SLOT, SINCE, JOB, PRECONDITION. Unknown placeholders stay as written. Built-ins take precedence over job vars using Object.hasOwn. */
 export function renderJobPrompt(name: string, job: CronJob, slot: number, now: number, since: number | undefined, preconditionStdout: string): string {
-  const values: Record<string, string> = {
-    ...(job.vars ?? {}),
+  return fill(job.prompt ?? "", {
+    ...job.vars,
     NOW: new Date(now).toISOString(),
     SLOT: new Date(slot).toISOString(),
     SINCE: since === undefined ? "" : new Date(since).toISOString(),
     JOB: name,
     PRECONDITION: preconditionStdout,
-  };
-  return job.prompt.replace(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g, (match, key: string) => values[key] ?? match);
+  });
 }
 
 type PreconditionResult = { pass: boolean; stdout: string; detail: string };
-/** Run a job's cron precondition in the workspace: exit 0 passes, anything else (or a 30 s timeout) skips the run. */
-export function runPrecondition(command: string, cwd: string, signal?: AbortSignal): Promise<PreconditionResult> {
+/**
+ * Run a job's cron precondition in the workspace: exit 0 passes, anything else (or a 30 s timeout) skips the run.
+ * stdout keeps its last `stdoutLimit` characters.
+ */
+export function runPrecondition(command: string, cwd: string, signal?: AbortSignal, stdoutLimit = 4000): Promise<PreconditionResult> {
   return new Promise((resolve) => {
     const child = spawn("sh", ["-c", command], { cwd, signal, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     const timer = setTimeout(() => child.kill("SIGKILL"), 30_000);
-    child.stdout.on("data", (chunk: Buffer) => (stdout = (stdout + chunk).slice(-4000)));
+    child.stdout.on("data", (chunk: Buffer) => (stdout = (stdout + chunk).slice(-stdoutLimit)));
     child.stderr.on("data", (chunk: Buffer) => (stderr = (stderr + chunk).slice(-2000)));
     child.on("error", (error) => {
       clearTimeout(timer);
@@ -111,8 +113,10 @@ export function runPrecondition(command: string, cwd: string, signal?: AbortSign
   });
 }
 
-/** The scheduler never sleeps longer than this, so edits to cron.json are noticed within a minute. */
-export const HEARTBEAT_MS = 60_000;
+/** How an operation job reaches its operation: the browser path, with the factory's authority. */
+type OperationCaller = (name: string, args: unknown) => Promise<unknown>;
+
+const HEARTBEAT_MS = 60_000;
 
 type Data = {
   lastFired: Record<string, number>;
@@ -120,22 +124,17 @@ type Data = {
 };
 type State = ({ phase: "wait" } & Data) | ({ phase: "fire" } & Data);
 
-export function cronRequestId(job: string, slot: number, manual: boolean): string {
-  return manual ? `cron:${job}:manual:${slot}` : `cron:${job}:${slot}`;
-}
-
-export function admitInput(source: Omit<AdmitInput, "requestId">): AdmitInput {
+function admitInput(source: Omit<AdmitInput, "requestId">): AdmitInput {
   const manual = source.manual === true;
   return {
     ...source,
-    ...(manual ? { manual: true as const } : {}),
-    requestId: cronRequestId(source.job, source.slot, manual),
+    requestId: manual ? `cron:${source.job}:manual:${source.slot}` : `cron:${source.job}:${source.slot}`,
   };
 }
 
-export const MAX_CRON_HISTORY = 200;
+const MAX_CRON_HISTORY = 200;
 
-export function noteRun(history: { runs: CronRun[]; streaks: Record<string, number> }, run: CronRun): void {
+function noteRun(history: { runs: CronRun[]; streaks: Record<string, number> }, run: CronRun): void {
   const streak = run.status === "skipped" ? (history.streaks[run.job] ?? 0) + 1 : 0;
   history.runs.push(run);
   history.streaks[run.job] = streak;
@@ -144,7 +143,7 @@ export function noteRun(history: { runs: CronRun[]; streaks: Record<string, numb
   }
 }
 
-export function updateRunByRequestId(history: { runs: CronRun[] }, requestId: string, patch: Partial<CronRun> & Pick<CronRun, "status">): void {
+function updateRunByRequestId(history: { runs: CronRun[] }, requestId: string, patch: Partial<CronRun> & Pick<CronRun, "status">): void {
   const index = history.runs.findIndex((run) => run.requestId === requestId);
   if (index === -1) return;
   history.runs[index] = { ...history.runs[index]!, ...patch };
@@ -181,9 +180,26 @@ function jobs(store: ConfigStore): Record<string, CronJob> | undefined {
  * Exactly one durable scheduler task. `wait` sleeps until the earliest due job (capped at a heartbeat). `fire` enqueues
  * one background CronAdmit per due slot and returns without waiting on the model. Missed slots collapse into one fire.
  */
-export function createCronExtension(store: ConfigStore, effective: EffectiveSettings, workspace: string, heartbeatMs: number = HEARTBEAT_MS) {
+export function createCronExtension(
+  store: ConfigStore,
+  effective: EffectiveSettings,
+  workspace: string,
+  callOperation: OperationCaller,
+  heartbeatMs: number = HEARTBEAT_MS,
+) {
   const clocks = (state: Data, all: Record<string, CronJob>) =>
     Object.fromEntries(Object.entries(all).map(([name, job]) => [name, { anchor: job.anchor ?? state.seen[name], lastFired: state.lastFired[name] }]));
+
+  /** A one-shot (`at`) job is spent once a scheduled run succeeded: remove it. A failed, skipped or manual run leaves it, and so does a job edited since the run began. */
+  const retireOneShot = (input: AdmitInput) => {
+    if (input.spec.at === undefined || input.manual) return;
+    if (jobs(store)?.[input.job]?.at !== input.spec.at) return;
+    try {
+      store.apply("cron", "delete", `jobs.${input.job}`);
+    } catch (error) {
+      console.error(`[cron] could not retire one-shot ${input.job}: ${(error as Error).message}`);
+    }
+  };
 
   const CronAdmit = defineTask<AdmitInput, AdmitState, null>({
     name: CRON_ADMIT_TASK,
@@ -195,25 +211,42 @@ export function createCronExtension(store: ConfigStore, effective: EffectiveSett
         const checked = input.checkPrecondition && input.spec.precondition
           ? await runPrecondition(input.spec.precondition, workspace, runtime.signal)
           : { pass: true, stdout: "", detail: "" };
-        const showSkips = (() => {
-          try {
-            return store.ui().showCronRuns === true;
-          } catch {
-            return false;
-          }
-        })();
         if (!checked.pass) {
           await runtime.commit(async (tx) => {
             const history = await tx.doc(CronHistory, runtime.conversationId);
             noteRun(history, { job: input.job, slot: input.slot, at: input.now, status: "skipped", detail: checked.detail, ...(input.manual ? { manual: true } : {}), ...(input.spec.runAs ? { runAs: input.spec.runAs } : {}) });
-            if (showSkips) {
-              await tx.appendEntry(runtime.conversationId, {
-                kind: "swf.cron-skip",
-                data: { job: input.job, slot: input.slot, streak: history.streaks[input.job] ?? 1, detail: checked.detail },
-              });
-            }
+            // Always written: whether to show it is the browser's display preference (ui.json showCronRuns), not the server's.
+            await tx.appendEntry(runtime.conversationId, {
+              kind: "swf.cron-skip",
+              data: { job: input.job, slot: input.slot, streak: history.streaks[input.job] ?? 1, detail: checked.detail },
+            });
             return { status: "terminal", outcome: { status: "completed", result: null } };
           }, context);
+          return;
+        }
+        const operationName = input.spec.operation;
+        if (operationName !== undefined) {
+          // No model turn and no conversation: call the operation, then record how it went. A replay after a crash calls it again.
+          let failure: string | undefined;
+          try {
+            await callOperation(operationName, input.spec.args ?? {});
+          } catch (error) {
+            failure = ((error as Error).message ?? String(error)).slice(0, 300);
+          }
+          await runtime.commit(async (tx) => {
+            const history = await tx.doc(CronHistory, runtime.conversationId);
+            noteRun(history, {
+              job: input.job,
+              slot: input.slot,
+              at: input.now,
+              status: failure === undefined ? "answered" : "failed",
+              ...(failure === undefined ? {} : { detail: failure }),
+              requestId: input.requestId,
+              ...(input.manual ? { manual: true } : {}),
+            });
+            return { status: "terminal", outcome: { status: "completed", result: null } };
+          }, context);
+          if (failure === undefined) retireOneShot(input);
           return;
         }
         await runtime.commit(async (tx) => {
@@ -223,7 +256,7 @@ export function createCronExtension(store: ConfigStore, effective: EffectiveSett
           });
           const runAs = input.spec.runAs;
           if (runAs !== undefined) {
-            const own = runAs === "lead" ? ROOT_CONVERSATION_ID : (await tx.doc(TeamAgents))[runAs];
+            const own = (await tx.doc(TeamAgents))[runAs];
             if (own !== undefined) return prompt(own);
             const history = await tx.doc(CronHistory, runtime.conversationId);
             noteRun(history, { job: input.job, slot: input.slot, at: input.now, status: "error", detail: `${runAs} has no conversation`, runAs, ...(input.manual ? { manual: true } : {}) });
@@ -232,7 +265,7 @@ export function createCronExtension(store: ConfigStore, effective: EffectiveSett
           const existing = (await tx.scanConversations({ ownerTaskId: runtime.taskId }, 1)).items[0];
           const childId = (existing?.id ?? (await tx.createConversation({ ownership: { kind: "task", taskId: runtime.taskId } })).id) as ConversationId;
           if (existing === undefined) {
-            await effective.configureChild(tx, childId, runtime.registry, CRON_CHILD_INSTRUCTIONS, undefined, ["cron_report"]);
+            await effective.configureChild(tx, childId, runtime.registry, CRON_CHILD_INSTRUCTIONS, "lead", undefined, ["cron_report"]);
           }
           return prompt(childId);
         }, context);
@@ -240,49 +273,41 @@ export function createCronExtension(store: ConfigStore, effective: EffectiveSett
       prompt: async (task, runtime, context) => {
         const input = task.input;
         const checkpoint = task.state.checkpoint;
-        const since = input.since === null ? undefined : input.since;
+        const since = input.since ?? undefined;
         const text = renderJobPrompt(input.job, input.spec, input.slot, input.now, since, checkpoint.preconditionStdout);
         const childId = checkpoint.conversationId as ConversationId;
         const handle = (await runtime.conversation(childId, context))!;
         const { job, slot, requestId, manual } = input;
         const runAs = input.spec.runAs;
+        const sentRun: CronRun = {
+          job,
+          slot,
+          at: input.now,
+          status: "sent",
+          conversationId: childId,
+          requestId,
+          ...(manual ? { manual: true } : {}),
+        };
         if (runAs !== undefined) {
           await runtime.commit(async (tx) => {
-            await handle.submit(tx, { type: "input", content: text, whenBusy: "followUp", requestId, entry: { kind: CRON_RUN_KIND, data: { job, requestId } } });
+            await handle.admit(tx, { type: "input", content: text, whenBusy: "followUp", requestId, entry: { kind: CRON_RUN_KIND, data: { job, requestId } } });
             const history = await tx.doc(CronHistory, runtime.conversationId);
-            noteRun(history, {
-              job,
-              slot,
-              at: input.now,
-              status: "sent",
-              conversationId: childId,
-              requestId,
-              ...(manual ? { manual: true } : {}),
-              runAs,
-            });
+            noteRun(history, { ...sentRun, runAs });
             return { status: "terminal", outcome: { status: "completed", result: null } };
           }, context);
+          retireOneShot(input);
           return;
         }
         // A known request id returns the submission already admitted, so a restart waits on the same run.
         const submission = await handle.submit({ type: "input", content: text, requestId }, context);
         await runtime.commit(async (tx) => {
           const history = await tx.doc(CronHistory, runtime.conversationId);
-          if (!history.runs.some((run) => run.requestId === requestId)) {
-            noteRun(history, {
-              job,
-              slot,
-              at: input.now,
-              status: "sent",
-              conversationId: childId,
-              requestId,
-              ...(manual ? { manual: true } : {}),
-            });
-          }
+          if (!history.runs.some((run) => run.requestId === requestId)) noteRun(history, sentRun);
           return undefined;
         }, context);
         const settled = await submission.wait(context);
-        const root = (await runtime.conversation(ROOT_CONVERSATION_ID, context))!;
+        const leadId = (await runtime.snapshot(TeamAgents, context))!.lead!;
+        const root = (await runtime.conversation(leadId, context))!;
         let report: string | undefined;
         await runtime.commit(async (tx) => {
           report = await childReport(tx, childId);
@@ -311,6 +336,7 @@ export function createCronExtension(store: ConfigStore, effective: EffectiveSett
           updateRunByRequestId(history, requestId, { status, ...(reason === undefined ? {} : { detail: reason }) });
           return { status: "terminal", outcome: { status: "completed", result: null } };
         }, context);
+        if (!failed) retireOneShot(input);
       },
     },
     // Stopping this task cancels the phase, so an in-flight row is closed here. Lead is not told.
@@ -325,6 +351,8 @@ export function createCronExtension(store: ConfigStore, effective: EffectiveSett
     },
   });
 
+  const activeJobs = () => (effective.extensionOn("cron") && effective.settings.team.paused !== true ? jobs(store) : undefined);
+
   const Scheduler = defineTask<Record<string, never>, State, null>({
     name: CRON_TASK,
     version: 1,
@@ -332,7 +360,7 @@ export function createCronExtension(store: ConfigStore, effective: EffectiveSett
     phases: {
       wait: async (task, runtime, context) => {
         const state = task.state.checkpoint;
-        const all = effective.extensionOn("cron") ? jobs(store) : undefined;
+        const all = activeJobs();
         const now = runtime.now();
         let wake = now + heartbeatMs;
         if (all) {
@@ -348,7 +376,7 @@ export function createCronExtension(store: ConfigStore, effective: EffectiveSett
       },
       fire: async (task, runtime, context) => {
         const state = task.state.checkpoint;
-        const all = effective.extensionOn("cron") ? jobs(store) : undefined;
+        const all = activeJobs();
         const now = runtime.now();
         const next: Data = { lastFired: { ...state.lastFired }, seen: { ...state.seen } };
         let fire: { name: string; job: CronJob; slot: number } | undefined;
@@ -401,7 +429,7 @@ export function createCronExtension(store: ConfigStore, effective: EffectiveSett
 }
 
 /** A tool this extension always registers while on: proof that turning the extension off removes it. */
-export const CRON_STATUS_TOOL = "cron_status";
+const CRON_STATUS_TOOL = "cron_status";
 
 export function cronOperations(cron: CronService): Operation[] {
   const jobKey = str({ description: "Job name, or jobs.<name>.<field> for one field" });
@@ -429,7 +457,7 @@ export function cronOperations(cron: CronService): Operation[] {
     operation({
       name: "cron_set",
       description:
-        "Create or replace a cron job, or set one field. Key is the job name or jobs.<name>.<field>. Value is the job object ({ prompt, every|at|cron, precondition?, runAs?, vars?, enabled? }) or the field value. Call config_describe domain cron for all fields and {{PRECONDITION}}/{{NOW}}/{{SINCE}} placeholders; a new job gets an anchor so every: intervals start from create time.",
+        "Create or replace a cron job, or set one field. Key is the job name or jobs.<name>.<field>. Value is the job object ({ prompt or operation+args, every|at|cron, precondition?, runAs?, vars?, enabled? }) or the field value. config_describe domain cron lists fields and {{PRECONDITION}}/{{NOW}}/{{SINCE}}; a new job gets an anchor so every: intervals start from create time.",
       args: {
         key: jobKey,
         value: opt(unknown({ description: "JSON value: a job object, or a single field value when key names a field" })),
@@ -438,6 +466,7 @@ export function cronOperations(cron: CronService): Operation[] {
     }),
     operation({
       name: "cron_delete",
+      destructive: true,
       description: "Delete a cron job, or one field. Key is the job name or jobs.<name>.<field>.",
       args: { key: jobKey },
       run: (args) => written(args.key, cron.apply("delete", args.key)),
@@ -449,10 +478,9 @@ export function cronOperations(cron: CronService): Operation[] {
       args: { key: str({ description: "Job name" }) },
       run: async (args) => ({ ok: true, key: args.key, value: await cron.runNow(args.key) }),
     }),
-    operation({ name: CRON_STATUS_TOOL, access: "read", description: "Report the scheduler and every cron job: its schedule, when it last fired, when it is next due, and its last run.", args: {}, run: () => cron.status() }),
+    operation({ name: CRON_STATUS_TOOL, description: "Report the scheduler and every cron job: its schedule, when it last fired, when it is next due, and its last run.", args: {}, run: () => cron.status() }),
     operation({
       name: "cron_history",
-      access: "read",
       description: "List recent cron runs, newest first, optionally for one job.",
       args: { job: opt(str()), limit: opt(num()) },
       run: (args) => cron.history(args.job, args.limit),
@@ -462,6 +490,7 @@ export function cronOperations(cron: CronService): Operation[] {
 
 export class CronService {
   readonly #store: ConfigStore;
+  /** The reserved root conversation: the scheduler task and its history stay here when Lead's seat is swapped to another conversation. */
   readonly #root: Conversation;
   readonly #harness: Harness;
   readonly #context: Context;
@@ -470,14 +499,14 @@ export class CronService {
 
   constructor(
     store: ConfigStore,
-    root: Conversation,
+    home: Conversation,
     harness: Harness,
     context: Context,
     scheduler: ReturnType<typeof createCronExtension>["Scheduler"],
     admit: ReturnType<typeof createCronExtension>["Admit"],
   ) {
     this.#store = store;
-    this.#root = root;
+    this.#root = home;
     this.#harness = harness;
     this.#context = context;
     this.#scheduler = scheduler;
@@ -491,12 +520,6 @@ export class CronService {
       if (page.items.some((task) => task.state.status !== "terminal")) return;
       await tx.createTask(this.#scheduler, {}, { ownership: { kind: "conversation" }, conversationId: this.#root.id, background: true });
     }, this.#context);
-  }
-
-  /** Live scheduler tasks (always 1 once ensureScheduler ran). */
-  async schedulerCount(): Promise<number> {
-    const inspection = await this.#harness.inspect(this.#context);
-    return inspection.tasks.filter((task) => task.record.kind === CRON_TASK).length;
   }
 
   /** Newest first. */
@@ -522,9 +545,10 @@ export class CronService {
     return {
       schedulerTasks: inspection.tasks.filter((entry) => entry.record.kind === CRON_TASK).length,
       problem,
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       jobs: Object.entries(all).map(([name, job]) => {
         const clock = { anchor: job.anchor ?? state.seen[name], lastFired: state.lastFired[name] };
-        const last = [...(history?.runs ?? [])].reverse().find((run) => run.job === name);
+        const last = history?.runs.findLast((run) => run.job === name);
         return { name, ...job, lastFired: state.lastFired[name] ?? null, nextAt: job.enabled === false ? null : (nextDue(job, clock) ?? null), lastRun: last ?? null, skipStreak: history?.streaks[name] ?? 0 };
       }),
     };

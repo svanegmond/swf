@@ -1,7 +1,7 @@
 // npm run clean -- [--yes]
 // Return the factory data plane to first-boot shape: conversation and harness config gone, pages and prompt stay.
 // Deletes everything under .swf/ (including factory.sqlite) except instance.json
-// so the server re-seeds settings, cron, ui, and themes on next start. Requires --yes after the plan is printed.
+// so the server re-seeds settings, cron, and ui on next start. Requires --yes after the plan is printed.
 import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,7 +36,7 @@ const toRemove = listSwfRemovals();
 
 console.log(`SWF_ROOT=${workspace}`);
 console.log("Keeps: pages/, SYSTEM_PROMPT.md, harness_engineering/, .swf/instance.json (if present)");
-console.log("Next start re-seeds default .swf/settings.json, cron.json, ui.json, and themes.");
+console.log("Next start re-seeds default .swf/settings.json, cron.json, and ui.json.");
 
 if (toRemove.length === 0) {
   console.log("\nNothing to clean (no database files and .swf is already empty aside from instance.json).");

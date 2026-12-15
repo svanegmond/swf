@@ -1,9 +1,13 @@
-import type { Context } from "@earendil-works/chord";
-import { defineDoc, ROOT_CONVERSATION_ID, type ConversationId, type DocumentReader } from "@earendil-works/pi-durable";
+import type { Context } from "@earendil-works/chord/context";
+import { defineDoc, type ConversationId, type DocumentReader } from "@earendil-works/pi-durable";
 import { join } from "node:path";
-import { Branches, type BranchFacts } from "./branches.ts";
+import { Branches } from "./branches.ts";
 import type { ConfigStore, Settings } from "./config.ts";
 
+/**
+ * Seat handle to its current mainline conversation, `lead` included (written at boot, see openFactory). A rewrite
+ * (conversation_rewrite) swaps a seat's pointer; the conversation it replaced stays reachable as an archived branch.
+ */
 export const TeamAgents = defineDoc<Record<string, ConversationId>>({
   kind: "team.agents",
   version: 1,
@@ -13,7 +17,7 @@ export const TeamAgents = defineDoc<Record<string, ConversationId>>({
 });
 
 export type TeamAgent = { handle: string; name: string; role: string };
-export type ConversationOwner = { agent: TeamAgent; rootId: ConversationId; isBranch: boolean };
+type ConversationOwner = { agent: TeamAgent; rootId: ConversationId; isBranch: boolean };
 
 export function roster(settings: Settings): TeamAgent[] {
   return [
@@ -22,26 +26,43 @@ export function roster(settings: Settings): TeamAgent[] {
   ];
 }
 
+/** The seat a conversation hangs from by team handle (`lead` for the root), and whether it got there through a branch or a spawn. */
+type SeatRoot = { handle: string; rootId: ConversationId; isBranch: boolean };
+
+/**
+ * The one walk from a conversation up to the seat that owns it, for as many conversations as asked after a single read of the
+ * team index and branch facts. A branch climbs through its source (`swf.branches`); `spawnerOf` is what a document reader cannot
+ * see, the owner link on a conversation record (a helper or subagent climbs to the conversation that started it). A removed
+ * member's old conversations still resolve to its handle.
+ */
+export async function seatResolver(
+  read: DocumentReader,
+  context: Context,
+  spawnerOf: (id: ConversationId) => ConversationId | undefined = () => undefined,
+): Promise<(id: ConversationId) => SeatRoot | undefined> {
+  const [index, branches] = await Promise.all([read.snapshot(TeamAgents, context), read.snapshot(Branches, context)]);
+  const handles = new Map<ConversationId, string>();
+  for (const [handle, root] of Object.entries(index ?? {})) handles.set(root, handle);
+  return (id) => {
+    const seen = new Set<ConversationId>();
+    let cur: ConversationId | undefined = id;
+    let isBranch = false;
+    while (cur !== undefined && !seen.has(cur)) {
+      seen.add(cur);
+      const handle = handles.get(cur);
+      if (handle !== undefined) return { handle, rootId: cur, isBranch };
+      cur = branches?.[cur]?.source ?? spawnerOf(cur);
+      isBranch = true;
+    }
+    return undefined;
+  };
+}
+
 export async function conversationOwner(id: ConversationId, read: DocumentReader, settings: Settings, context: Context): Promise<ConversationOwner | undefined> {
   const agents = roster(settings);
-  if (id === ROOT_CONVERSATION_ID) return { agent: agents[0]!, rootId: id, isBranch: false };
-  const [index, branches] = await Promise.all([read.snapshot(TeamAgents, context), read.snapshot(Branches, context)]);
-  const seen = new Set<ConversationId>();
-  let cur: ConversationId | undefined = id;
-  let isBranch = false;
-  while (cur !== undefined && !seen.has(cur)) {
-    seen.add(cur);
-    if (cur === ROOT_CONVERSATION_ID) return { agent: agents[0]!, rootId: cur, isBranch };
-    const handle = Object.keys(settings.team.members).find((key) => index?.[key] === cur);
-    if (handle !== undefined) {
-      const agent = agents.find((entry) => entry.handle === handle);
-      return agent === undefined ? undefined : { agent, rootId: cur, isBranch };
-    }
-    const facts: BranchFacts | undefined = branches?.[cur];
-    cur = facts?.source ?? facts?.logicalSource;
-    isBranch = true;
-  }
-  return undefined;
+  const seat = (await seatResolver(read, context))(id);
+  const agent = agents.find((entry) => entry.handle === seat?.handle);
+  return seat === undefined || agent === undefined ? undefined : { agent, rootId: seat.rootId, isBranch: seat.isBranch };
 }
 
 export async function conversationAgent(id: ConversationId, read: DocumentReader, settings: Settings, context: Context): Promise<TeamAgent | undefined> {

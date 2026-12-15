@@ -1,7 +1,7 @@
 import type { InboxState, LiveState } from "@earendil-works/pi-durable";
 import { useApp, type AppState } from "./store.ts";
 
-export type RunState = "offline" | "idle" | "working" | "retrying" | "compacting" | "stopped";
+type RunState = "offline" | "idle" | "working" | "retrying" | "compacting" | "stopped";
 
 export type ConversationRun = {
   readonly conversationId: number;
@@ -17,11 +17,11 @@ export type ConversationRun = {
 
 export type RunSource = Pick<AppState, "connected" | "activeId" | "rootId" | "convs">;
 
-export function liveState(doc: unknown): LiveState | undefined {
+function liveState(doc: unknown): LiveState | undefined {
   return typeof doc === "object" && doc !== null ? (doc as LiveState) : undefined;
 }
 
-export function activeConversationId(app: Pick<AppState, "activeId" | "rootId">): number {
+function activeConversationId(app: Pick<AppState, "activeId" | "rootId">): number {
   return app.activeId || app.rootId;
 }
 

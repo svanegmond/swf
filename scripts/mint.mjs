@@ -1,6 +1,7 @@
 // npm run mint -- <dir> [--template name] [--port N] [--modules install|link|copy]
 // Fork this factory into <dir>: its own source, git history, SQLite file, port and config. Self-modifications made
-// there never touch this copy. Tracked files only (working-tree versions), no node_modules, no database.
+// there never touch this copy. Tracked and unignored files only (working-tree versions), no node_modules, no database.
+// Instance config (.swf/settings.json, ui.json) is gitignored, so it is not copied; the copy's first boot seeds it.
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -54,7 +55,7 @@ const files = sh("git", ["ls-files", "-z", "--cached", "--others", "--exclude-st
 let copied = 0;
 for (const file of files) {
   // the copy starts with no pages, no scheduled jobs and none of this instance's history or proof
-  if (file.startsWith("proof/") || file.startsWith("pages/") || file === ".swf/cron.json" || file === ".swf/instance.json") continue;
+  if (file.startsWith("proof/") || file.startsWith("pages/") || file === ".swf/instance.json") continue;
   const from = join(root, file);
   if (!existsSync(from)) continue;
   mkdirSync(dirname(join(dir, file)), { recursive: true });

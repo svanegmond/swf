@@ -2,7 +2,7 @@ import type { ToolSlot } from "@earendil-works/pi-durable";
 import type { ReactNode } from "react";
 import type { ChipGroup } from "../../../shared/branches.ts";
 import type { EntryRecord } from "../store.ts";
-import type { Agent } from "../team.ts";
+import type { MessageMark } from "./coalesce-assistant.ts";
 
 export type EntryRenderCtx = {
   entry: EntryRecord;
@@ -10,13 +10,12 @@ export type EntryRenderCtx = {
   live: Map<string, ToolSlot>;
   nested: boolean;
   editable: boolean;
-  showWho: boolean;
-  /** The member whose own transcript this is; absent for Lead and every other conversation. */
-  speaker?: Agent;
   chipGroup?: ChipGroup;
+  /** How a stop or an error mark depends on its neighbours (see `messageMarks`). */
+  mark?: MessageMark;
 };
 
-export type EntryKindRenderer = (ctx: EntryRenderCtx) => ReactNode;
+type EntryKindRenderer = (ctx: EntryRenderCtx) => ReactNode;
 
 const kinds = new Map<string, EntryKindRenderer>();
 

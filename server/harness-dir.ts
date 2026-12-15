@@ -1,26 +1,29 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { arr, bool, int, map, num, obj, oneOf, opt, str, unknown, type Schema } from "@earendil-works/pi-schema";
 import MailComposer from "nodemailer/lib/mail-composer/index.js";
 
-import type { Context } from "@earendil-works/chord";
+import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { Conversation, Harness } from "@earendil-works/pi-durable";
 import type { ConfigStore } from "./config.ts";
-import type { HostFiles } from "./host-files.ts";
-import type { InputCapture } from "./input-captures.ts";
+import { hostFiles, type HostFiles } from "./host-files.ts";
+import type { InputCapture, InputCaptures } from "./input-captures.ts";
 import type { RouteHandler } from "./host.ts";
+import type { Collections } from "./collections.ts";
 import type { Operation, Operations } from "./operations.ts";
 import type { Paths } from "./paths.ts";
 import * as durable from "@earendil-works/pi-durable";
 import type { Extension } from "@earendil-works/pi-durable";
 import { describeSchema } from "./config-describe.ts";
-import type { NamedCredentials } from "./credential-store.ts";
-import { MODEL_FIELD } from "../shared/config-fields.ts";
-import { headerValues, mcpSettingsSchema, openRemoteMcp, parseMcpServers, toolDenied } from "./remote-mcp.ts";
+import { namedCredentials, type NamedCredentials } from "./credential-store.ts";
+import { headerValues, mcpSettingsSchema, mcpSettingsProblem, openRemoteMcp, parseMcpServers, toolDenied } from "./remote-mcp.ts";
+import { seatStatus } from "../shared/board-status.ts";
+import { TeamAgents } from "./team.ts";
 
 /** What a harness_engineering/ module receives beside `workspace` and `host`, so it needs no imports and works in any workspace. */
-export const sdk = {
+const sdk = {
   defineExtension: durable.defineExtension,
   defineTool: durable.defineTool,
   defineTask: durable.defineTask,
@@ -28,13 +31,9 @@ export const sdk = {
   section: durable.section,
   hook: harnessHook,
   GenerationTask: durable.GenerationTask,
-  runEndTask: durable.runEndTask,
+  hookTask: durable.hookTask,
   schema: {
     obj, str, num, int, bool, opt, oneOf, arr, map, unknown,
-    /** A catalog model ref. The Model page edits it; All settings does not. */
-    model: (options: { description: string }) => ({ ...str(options), [MODEL_FIELD]: true as const }),
-    /** A list of catalog model refs, edited on the Model page. */
-    modelList: (options: { description: string }) => arr({ ...str(), [MODEL_FIELD]: true as const }, options),
   },
   /**
    * RFC 822 messages. `compose({ to, subject, text, inReplyTo, references, attachments: [{ filename, content: Buffer }] })`
@@ -43,19 +42,24 @@ export const sdk = {
   mail: {
     compose: (options: ConstructorParameters<typeof MailComposer>[0]): Promise<Buffer> => new MailComposer(options).compile().build(),
   },
+  /** The Board's status rule, the one the client calls: `seatStatus(run, decisions, line?)` is `{ status, line }`. `run` is a `conversation_run` result. */
+  seatStatus,
   /** Streamable HTTP MCP. Copied harness files call this instead of importing the package. */
   remoteMcp: {
     settingsSchema: mcpSettingsSchema,
+    settingsProblem: mcpSettingsProblem,
     parseServers: parseMcpServers,
     headerValues,
     open: openRemoteMcp,
     denied: toolDenied,
   },
 };
-/** What an extension may reach in the running host. All of it is also available to the agent's own tools through the harness. */
-export type HostApi = {
+/** What an extension may reach in the running host. `root` is Lead's current conversation and is read live (a rewrite swaps it). All of it is also available to the agent's own tools through the harness. */
+type HostApi = {
   harness: Harness;
   root: Conversation;
+  /** The conversation of a team seat by handle ("lead" is `root` now). Throws when the roster has no such seat or it has no conversation yet. */
+  seat(handle: string): Promise<Conversation>;
   store: ConfigStore;
   paths: Paths;
   context: Context;
@@ -74,6 +78,18 @@ export type HostApi = {
    * browser call. `maxAgentBytes` caps agent tool output only (default 32 KiB); browser calls stay full-fidelity.
    */
   operation(row: Operation): void;
+  /**
+   * Say that a collection (declared in the module's `collections`), or one item of it, changed, so the browser refetches it.
+   * Ids only; changes are batched. Throws for an id no module declared.
+   */
+  collections: { changed(id: string, item?: string): void };
+
+  /**
+   * Run an operation (tasks_list, conversation_branches, context_info, ...) by name and return its result,
+   * so a module composes what the factory already reports. It runs as a browser call
+   * does, with no agent task, so an operation that defaults to the calling conversation needs it passed. Args must be plain JSON, and calls nest at most 4 deep.
+   */
+  call(name: string, args?: Record<string, unknown>): Promise<unknown>;
 
   /** Run when the factory closes. Remote MCP sessions use this to drop the GET stream. */
   onClose(listener: () => void | Promise<void>): void;
@@ -81,10 +97,55 @@ export type HostApi = {
   /** Named secrets in the factory's credentials file (SWF_CREDENTIALS_FILE), outside settings and the workspace. Remote MCP headers read them. */
   credentials: NamedCredentials;
 };
-export type HarnessSdk = typeof sdk & { workspace: string; host: HostApi };
-export type HarnessTarget = { host: Omit<HostApi, "operation">; operations: Operations };
+export type HarnessTarget = { host: Omit<HostApi, "operation">; operations: Operations; collections: Collections };
 
-export type HarnessModuleResult = {
+const MAX_CALL_DEPTH = 4;
+const callDepth = new AsyncLocalStorage<number>();
+
+/** Plain JSON only: no functions, undefined, symbols, bigint, class instances, non-finite numbers or cycles (depth-capped). */
+function isJson(value: unknown, depth: number): boolean {
+  if (depth > 32) return false;
+  if (value === null || typeof value === "string" || typeof value === "boolean") return true;
+  if (typeof value === "number") return Number.isFinite(value);
+  if (Array.isArray(value)) return value.every((item) => isJson(item, depth + 1));
+  if (typeof value !== "object" || Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) return false;
+  return Object.values(value).every((item) => isJson(item, depth + 1));
+}
+
+/** `host.call`: one operation as the browser calls it (Lead's switches apply, no agent task), at most MAX_CALL_DEPTH calls deep so a module op that reaches itself, directly or through collection_read, ends in an error. */
+async function hostCall(operations: Operations, name: string, args: Record<string, unknown> = {}): Promise<unknown> {
+  if (typeof args !== "object" || args === null || Array.isArray(args) || !isJson(args, 0)) throw new Error(`host.call ${name}: args must be a JSON object`);
+  const depth = callDepth.getStore() ?? 0;
+  if (depth >= MAX_CALL_DEPTH) throw new Error(`host.call ${name}: calls are nested ${MAX_CALL_DEPTH} deep; an operation that calls itself is refused`);
+  return callDepth.run(depth + 1, () => operations.callFromBrowser(name, args));
+}
+
+/** The host modules load into, at boot and in the reload check's dry-load; only these parts differ between the two. */
+export function moduleHost(parts: Pick<HostApi, "harness" | "store" | "paths" | "route" | "onClose"> & { root: () => Conversation } & { captures: InputCaptures; collections: Collections; operations: Operations }): HarnessTarget["host"] {
+  const { captures, paths, collections, operations, root, ...rest } = parts;
+  return {
+    ...rest,
+    get root() {
+      return root();
+    },
+    paths,
+    seat: async (handle) => {
+      const id = (await rest.harness.snapshot(TeamAgents, BACKGROUND_CONTEXT))?.[handle];
+      const conversation = id === undefined ? undefined : await rest.harness.conversation(id, BACKGROUND_CONTEXT);
+      if (!conversation) throw new Error(`no seat "${handle}" has a conversation (the roster is settings.team.members, and a member's conversation starts when it is added)`);
+      return conversation;
+    },
+    call: (name, args) => hostCall(operations, name, args),
+    collections: { changed: (id, item) => collections.changed(id, item) },
+    context: BACKGROUND_CONTEXT,
+    files: hostFiles(paths.workspace),
+    captures: { add: (capture) => captures.add(capture), take: (name) => captures.take(name) },
+    env: process.env,
+    credentials: namedCredentials(process.env, paths.workspace),
+  };
+}
+
+type HarnessModuleResult = {
   name: string;
   title?: string;
   description?: string;
@@ -93,8 +154,12 @@ export type HarnessModuleResult = {
   extra?: Extension[];
   /** Optional settings stored under extensionSettings.<name> in settings.json. Every property needs a description. */
   settings?: Schema;
+  /** Collections the Navigator shows. Their list, get and action operations are ones the module adds with `host.operation` or a built-in. */
+  collections?: unknown[];
+  /** Rules across the settings the schema cannot state; the message makes a save fail instead of the module failing at load. */
+  settingsProblem?: (value: unknown) => string | undefined;
 };
-export type LoadedHarness = { name: string; title: string; description: string; file: string; extension: Extension; extra: Extension[] };
+type LoadedHarness = { name: string; title: string; description: string; file: string; extension: Extension; extra: Extension[] };
 export type HarnessLoad = { loaded: LoadedHarness[]; errors: { file: string; message: string }[] };
 
 const NAME = /^[a-z][a-z0-9_-]{0,40}$/;
@@ -136,7 +201,7 @@ export async function loadHarnessDir(dir: string, workspace: string, installed: 
       const factory = module.default;
       if (typeof factory !== "function") throw new Error("the default export must be a function (sdk) => ({ name, extension })");
       const rows: Operation[] = [];
-      const host: HostApi = { ...target.host, operation: (row) => void rows.push(parseModuleRow(row)) };
+      const host: HostApi = { ...target.host, get root() { return target.host.root; }, operation: (row) => void rows.push(parseModuleRow(row)) };
       const made = (await factory({ ...sdk, workspace, host })) as HarnessModuleResult;
       if (!made || typeof made.name !== "string" || !NAME.test(made.name)) throw new Error(`name must match ${NAME}`);
       if (names.has(made.name)) throw new Error(`an extension named "${made.name}" already exists`);
@@ -149,8 +214,10 @@ export async function loadHarnessDir(dir: string, workspace: string, installed: 
         if (owner !== undefined) throw new Error(`extensions ${owner} and ${extension} both register a tool named ${tool}; rename one`);
         claimed.set(tool, extension);
       }
+      const register = made.collections === undefined ? undefined : target.collections.prepare(made.name, made.collections, rows);
       const tools = target.operations.add(made.name, rows);
-      if (made.settings !== undefined) target.host.store.registerExtensionSettings(made.name, made.settings as Record<string, unknown>);
+      register?.();
+      if (made.settings !== undefined) target.host.store.registerExtensionSettings(made.name, made.settings as Record<string, unknown>, made.settingsProblem);
       names.add(made.name);
       for (const [tool, extension] of claimed) toolOwners.set(tool, extension);
       const extension = tools.length ? { ...made.extension, tools: [...(made.extension.tools ?? []), ...tools] } : made.extension;

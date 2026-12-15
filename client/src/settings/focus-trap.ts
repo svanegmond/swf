@@ -1,7 +1,7 @@
 import { useEffect, useState, type KeyboardEvent, type RefObject } from "react";
 
 /** The control Tab or Shift+Tab must wrap to so focus stays in the dialog; undefined leaves the browser's own move. */
-export function trapTarget<T>(controls: readonly T[], active: T | null, shift: boolean): T | undefined {
+function trapTarget<T>(controls: readonly T[], active: T | null, shift: boolean): T | undefined {
   if (shift) return active === controls[0] || active === null || !controls.includes(active) ? controls.at(-1) : undefined;
   return active === controls.at(-1) ? controls[0] : undefined;
 }

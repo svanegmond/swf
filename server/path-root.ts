@@ -1,7 +1,7 @@
 import { lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
-export type PathRootOptions = {
+type PathRootOptions = {
   /** When true, resolve through symlinks and refuse escapes (workspace). When false, lexical prefix under root (pages). */
   followLinks: boolean;
   /** Refuse these segment names (optional). */

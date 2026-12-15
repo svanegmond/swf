@@ -2,7 +2,7 @@ import type { Report, ReportTask } from "@earendil-works/pi-durable";
 
 const DEFAULT_CAP = 100;
 
-export type RecentReport = {
+type RecentReport = {
   at: number;
   kind: Report["kind"];
   message: string;
@@ -31,7 +31,7 @@ function taskFields(task: ReportTask | undefined): Pick<RecentReport, "taskId" |
 }
 
 /** Compact, JSON-safe row for one pi-durable `onReport` event. */
-export function summarizeReport(report: Report, at = Date.now()): RecentReport {
+function summarizeReport(report: Report, at = Date.now()): RecentReport {
   const base: RecentReport = {
     at,
     kind: report.kind,
@@ -80,10 +80,6 @@ export class RecentReports {
   constructor(cap = DEFAULT_CAP) {
     if (!Number.isInteger(cap) || cap < 1) throw new Error(`recentReports cap must be a positive integer, got ${cap}`);
     this.#cap = cap;
-  }
-
-  get cap(): number {
-    return this.#cap;
   }
 
   push(report: Report, at = Date.now()): RecentReport {

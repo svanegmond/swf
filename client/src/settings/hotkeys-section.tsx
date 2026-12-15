@@ -1,12 +1,21 @@
 import { useEffect, useState } from "react";
-import { ACTIONS, comboFor, comboOf, showCombo } from "../hotkeys.ts";
+import { ACTIONS, comboFor, comboOf, FIXED_KEYS, showCombo, type HotkeyGroup } from "../hotkeys.ts";
 import { store, useConfig } from "../store.ts";
 import { type Agent } from "../team.ts";
-import { Icon, Kbd } from "../ui.tsx";
+import { Icon, Kbd, SectionHead } from "../ui.tsx";
 import { uiState, useUi } from "../uistate.ts";
 import { setUi, useRpcError, Err } from "./settings-helpers.tsx";
 
-export function HotkeysEditor() {
+export function KeysSection() {
+  return (
+    <>
+      <SectionHead title="Keys" />
+      <HotkeysEditor />
+    </>
+  );
+}
+
+function HotkeysEditor() {
   const ui = useConfig("ui");
   const state = useUi();
   const { error, run } = useRpcError();
@@ -29,10 +38,9 @@ export function HotkeysEditor() {
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [state.capturing, ui?.hotkeys]);
-  const groups = ["Panels", "Agent", "Settings"] as const;
+  const groups: HotkeyGroup[] = ["Panels", "Agents", "Settings"];
   return (
     <>
-      <div className="bar-label" style={{ margin: "22px 0 8px" }}>Hotkeys</div>
       <div className="row" style={{ marginBottom: 6 }}>
         <span className="grow" />
         <button className="btn sm ghost" data-action="reset-hotkeys" onClick={() => void run(store.rpc("config_delete", { domain: "ui", key: "hotkeys" }))}><Icon name="refresh" size={12} /> Reset all</button>
@@ -49,12 +57,13 @@ export function HotkeysEditor() {
                 <button className="btn sm ghost" data-hotkey-edit={action.id} onClick={() => uiState.set({ capturing: state.capturing === action.id ? undefined : action.id })}>Edit</button>
               </div>
             ))}
-            {group === "Panels" && (
-              <div className="hk-row"><span className="label">Open page 1 to 9 in the list</span><Kbd>1</Kbd><span className="dim small">to</span><Kbd>9</Kbd></div>
-            )}
-            {group === "Agent" && (
-              <div className="hk-row"><span className="label">Earlier and later prompts, in the message box</span><Kbd>↑</Kbd><Kbd>↓</Kbd></div>
-            )}
+            {FIXED_KEYS.filter((fixed) => fixed.group === group).map((fixed) => (
+              <div className="hk-row" key={fixed.label} data-fixed-key={fixed.label}>
+                <span className="label">{fixed.label}</span>
+                <span className="row" style={{ gap: 3 }}>{fixed.keys.map((key) => <Kbd key={key}>{key}</Kbd>)}</span>
+                <span className="dim small" style={{ width: 62, textAlign: "right" }}>fixed</span>
+              </div>
+            ))}
           </FragmentGroup>
         ))}
       </div>

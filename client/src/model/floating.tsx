@@ -2,7 +2,7 @@ import { autoUpdate, flip, offset, shift, size, useFloating, type Placement as F
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
-export type Placement = "above" | "below" | "right" | "below-end";
+type Placement = "above" | "below" | "right" | "below-end";
 
 const PLACEMENTS = { above: "top-start", below: "bottom-start", right: "right-start", "below-end": "bottom-end" } as const satisfies Record<Placement, FloatingPlacement>;
 const GAP = 4;
@@ -93,8 +93,17 @@ export function MenuList({ children, label, onBack }: { children: ReactNode; lab
   const ref = useRef<HTMLDivElement>(null);
   const items = () => [...(ref.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled)') ?? [])];
   useEffect(() => {
-    const all = items();
-    (all.find((item) => item.getAttribute("aria-checked") === "true") ?? all[0])?.focus();
+    // The layer is hidden until Floating UI has placed it, and a hidden item cannot take focus: try again next frame.
+    let frames = 0;
+    let handle = 0;
+    const focusFirst = () => {
+      const all = items();
+      const target = all.find((item) => item.getAttribute("aria-checked") === "true") ?? all[0];
+      target?.focus();
+      if (target && document.activeElement !== target && frames++ < 10) handle = requestAnimationFrame(focusFirst);
+    };
+    focusFirst();
+    return () => cancelAnimationFrame(handle);
   }, []);
   return (
     <div

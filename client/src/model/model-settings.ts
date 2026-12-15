@@ -1,13 +1,17 @@
 import type { CatalogRow } from "../../../shared/catalog-types.ts";
 import { coerceEffort } from "../../../shared/catalog-filter.ts";
-import { chatModel, type ModelConfig, type ModelPreset, type ModelSettings } from "../../../shared/model-config.ts";
+import type { ModelPreset, ModelSettings, SeatModel } from "../../../shared/model-config.ts";
 import { arrayMove } from "@dnd-kit/sortable";
 import { useMemo } from "react";
 import { store, useConfig } from "../store.ts";
 import { useCatalog } from "./catalog.ts";
 
+/** The config key of Lead's seat; a member's seat is `team.members.<handle>`. */
+const LEAD_SEAT = "team.lead";
+const memberSeat = (handle: string) => `team.members.${handle}`;
+
 /**
- * `settings.models` as the UI shows and writes it, or undefined before the first config push. A config on a model the
+ * `settings.models` as the UI shows and writes it, or undefined before the first config push. A preset on a model the
  * catalog says takes no reasoning setting reads as `none`, so no stale effort is shown, matched, or written back.
  */
 export function useModelSettings(): ModelSettings | undefined {
@@ -15,78 +19,90 @@ export function useModelSettings(): ModelSettings | undefined {
   const { byRef } = useCatalog();
   return useMemo(() => {
     if (!models) return undefined;
-    const effective = (config: ModelConfig): ModelConfig => {
-      const row = byRef.get(config.ref);
-      return row && !row.reasoning.supported && config.reasoningEffort !== "none" ? { ...config, reasoningEffort: "none" } : config;
+    const effective = (preset: ModelPreset): ModelPreset => {
+      const row = byRef.get(preset.ref);
+      return row && !row.reasoning.supported && preset.reasoningEffort !== "none" ? { ...preset, reasoningEffort: "none" } : preset;
     };
-    return { ...models, active: effective(models.active), presets: models.presets.map((preset) => ({ ...preset, config: effective(preset.config) })) };
+    return { presets: models.presets.map(effective) };
   }, [models, byRef]);
 }
 
-/** Every write replaces `models` whole, so the server's preset cross-checks see one consistent document. */
+/** Every preset write replaces `presets` whole, so the server's seat cross-checks see one consistent document. */
 function write(models: ModelSettings): Promise<unknown> {
   return store.rpc("config_set", { domain: "settings", key: "models", value: models });
 }
 
-/** Point the chat model at `config` and make it active. */
-export function setChatModel(models: ModelSettings, config: ModelConfig): Promise<unknown> {
-  const { activePreset: _preset, ...rest } = models;
-  return write({ ...rest, chat: config, active: config });
+/** The config key of the seat an agent runs on: Lead's, or its member entry. */
+export function seatKeyOf(agent: { handle: string; member: unknown }): string {
+  return agent.member ? memberSeat(agent.handle) : LEAD_SEAT;
 }
 
-/** Change only the running config (for example a preset); keeps `chat` on the standard chat model. */
-export function applyPresetToActive(models: ModelSettings, preset: ModelPreset): Promise<unknown> {
-  return write({ ...models, chat: chatModel(models), active: preset.config, activePreset: preset.slug });
+/**
+ * Write a seat's model fields in one `config_set` of the whole seat, so a member keeps its name and role. A field
+ * patched to undefined is removed: an unset preset is the first preset, an unset effort the preset's, unset helpers the seat's preset.
+ */
+function writeSeat(key: string, seat: object | undefined, patch: SeatModel): Promise<unknown> {
+  const next: Record<string, unknown> = { ...seat, ...patch };
+  for (const field of Object.keys(patch) as (keyof SeatModel)[]) if (patch[field] === undefined) delete next[field];
+  return store.rpc("config_set", { domain: "settings", key, value: next });
 }
 
-/** Same config edit while staying on the current preset or chat mode. */
-export function applyActiveConfig(models: ModelSettings, config: ModelConfig): Promise<unknown> {
-  return write({ ...models, active: config });
+/** Put a seat on a preset at that preset's own effort. */
+export function setSeatPreset(key: string, seat: object | undefined, slug: string | undefined): Promise<unknown> {
+  return writeSeat(key, seat, { preset: slug, reasoningEffort: undefined });
 }
 
-export function restoreChatModel(models: ModelSettings): Promise<unknown> {
-  const config = chatModel(models);
-  const { activePreset: _preset, ...rest } = models;
-  return write({ ...rest, chat: config, active: config });
+/** Override a seat's effort; picking the preset's own effort clears the override. */
+export function setSeatEffort(key: string, seat: object | undefined, preset: ModelPreset, reasoningEffort: string): Promise<unknown> {
+  return writeSeat(key, seat, { reasoningEffort: reasoningEffort === preset.reasoningEffort ? undefined : reasoningEffort });
 }
 
-/** Point the active config at `row`, keeping its effort when the model allows it. */
-export function applyModel(models: ModelSettings, row: CatalogRow | undefined, ref: string): Promise<unknown> {
-  const config = { ref, reasoningEffort: coerceEffort(models.active.reasoningEffort, row) };
-  return setChatModel(models, config);
+export function setSeatHelpers(key: string, seat: object | undefined, slug: string | undefined): Promise<unknown> {
+  return writeSeat(key, seat, { helpers: slug });
+}
+
+/**
+ * Save to <preset>: the seat's overriding effort becomes the preset's, and the override is cleared. Two `config_set`s,
+ * not one: `models` and the seat are separate config keys and the operation writes one key at a time. The preset goes
+ * first, so a failure between them leaves the seat's override equal to the preset's new effort: it runs the same, and
+ * Reset or another Save clears the leftover.
+ */
+export async function saveEffortToPreset(models: ModelSettings, key: string, seat: object | undefined, preset: ModelPreset, reasoningEffort: string): Promise<void> {
+  await setPresetEffort(models, preset.slug, reasoningEffort);
+  await writeSeat(key, seat, { reasoningEffort: undefined });
+}
+
+/** Whether a seat names `slug` as its preset or its helpers' preset. Deleting such a preset is refused. */
+export function presetInUse(team: { lead?: SeatModel; members: Record<string, SeatModel> } | undefined, slug: string): boolean {
+  return [team?.lead, ...Object.values(team?.members ?? {})].some((seat) => seat?.preset === slug || seat?.helpers === slug);
 }
 
 /** Point an existing preset at `ref`. Returns whether its effort had to change for the new model. */
 export async function savePresetModel(models: ModelSettings, slug: string, row: CatalogRow | undefined, ref: string): Promise<{ effortReset: string | null }> {
   const current = models.presets.find((preset) => preset.slug === slug);
   if (!current) throw new Error(`no preset ${slug}`);
-  const reasoningEffort = coerceEffort(current.config.reasoningEffort, row);
-  await write({ ...models, presets: models.presets.map((preset) => (preset.slug === slug ? { slug, config: { ref, reasoningEffort } } : preset)) });
-  return { effortReset: reasoningEffort === current.config.reasoningEffort ? null : reasoningEffort };
+  const reasoningEffort = coerceEffort(current.reasoningEffort, row);
+  await write({ ...models, presets: models.presets.map((preset) => (preset.slug === slug ? { slug, ref, reasoningEffort } : preset)) });
+  return { effortReset: reasoningEffort === current.reasoningEffort ? null : reasoningEffort };
 }
 
 /** A new preset on `ref` at the model's default effort (none when it does not reason). */
 export function createPreset(models: ModelSettings, slug: string, row: CatalogRow | undefined, ref: string): Promise<unknown> {
   const reasoningEffort = coerceEffort(row?.reasoning.defaultEffort ?? "none", row);
-  return write({ ...models, presets: [...models.presets, { slug, config: { ref, reasoningEffort } }] });
+  return write({ ...models, presets: [...models.presets, { slug, ref, reasoningEffort }] });
 }
 
 export function setPresetEffort(models: ModelSettings, slug: string, reasoningEffort: string): Promise<unknown> {
-  return write({ ...models, presets: models.presets.map((preset) => (preset.slug === slug ? { slug, config: { ...preset.config, reasoningEffort } } : preset)) });
+  return write({ ...models, presets: models.presets.map((preset) => (preset.slug === slug ? { ...preset, reasoningEffort } : preset)) });
 }
 
 export function renamePreset(models: ModelSettings, from: string, to: string): Promise<unknown> {
-  return write({
-    ...models,
-    presets: models.presets.map((preset) => (preset.slug === from ? { ...preset, slug: to } : preset)),
-    ...(models.subagent === from ? { subagent: to } : {}),
-    ...(models.activePreset === from ? { activePreset: to } : {}),
-  });
+  return write({ ...models, presets: models.presets.map((preset) => (preset.slug === from ? { ...preset, slug: to } : preset)) });
 }
 
 export function duplicatePreset(models: ModelSettings, source: ModelPreset, slug: string): Promise<unknown> {
   const at = models.presets.indexOf(source) + 1;
-  return write({ ...models, presets: [...models.presets.slice(0, at), { slug, config: { ...source.config } }, ...models.presets.slice(at)] });
+  return write({ ...models, presets: [...models.presets.slice(0, at), { ...source, slug }, ...models.presets.slice(at)] });
 }
 
 /** Move a preset to `to`'s position; the composer chip lists presets in this order. */
@@ -96,17 +112,7 @@ export function movePreset(models: ModelSettings, from: string, to: string): Pro
   return write({ ...models, presets });
 }
 
+/** The server refuses the write while a seat names the preset; the panel disables Delete for those. */
 export function deletePreset(models: ModelSettings, slug: string): Promise<unknown> {
-  const next = { ...models, presets: models.presets.filter((preset) => preset.slug !== slug) };
-  if (models.activePreset === slug) {
-    const { activePreset: _drop, ...rest } = next;
-    return write(rest);
-  }
-  return write(next);
-}
-
-/** `undefined` means subagents run on the chat config. */
-export function setSubagent(models: ModelSettings, slug: string | undefined): Promise<unknown> {
-  const { subagent: _old, ...rest } = models;
-  return write(slug === undefined ? rest : { ...rest, subagent: slug });
+  return write({ ...models, presets: models.presets.filter((preset) => preset.slug !== slug) });
 }

@@ -28,6 +28,6 @@ const copy = (from, to) => {
 };
 for (const entry of readdirSync(templateDir)) copy(join(templateDir, entry), join(dir, entry));
 if (existsSync(join(root, "harness_engineering"))) copy(join(root, "harness_engineering"), join(dir, "harness_engineering"));
-mkdirSync(join(dir, ".swf", "themes"), { recursive: true });
+mkdirSync(join(dir, ".swf"), { recursive: true });
 mkdirSync(join(dir, "pages"), { recursive: true });
-console.log(`\nNext steps:\n  cd ${root}\n  SWF_ROOT=${dir} PORT=4901 npm start\n  open http://localhost:4901\n\nThe settings, cron, themes and ui files are created with defaults on first boot.`);
+console.log(`\nNext steps:\n  cd ${root}\n  SWF_ROOT=${dir} PORT=4901 npm start\n  open http://localhost:4901\n\nThe settings, cron and ui files are created with defaults on first boot.`);

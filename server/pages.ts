@@ -1,9 +1,9 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, watch, type FSWatcher } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
-  PAGES_DRILL_DEFAULT_DEPTH,
-  PAGES_DRILL_DEFAULT_LIMIT,
-  PAGES_DRILL_MAX_LIMIT,
+  PAGES_LIST_DEFAULT_DEPTH,
+  PAGES_LIST_DEFAULT_LIMIT,
+  PAGES_LIST_MAX_LIMIT,
   PAGES_INDEX_DEFAULT_LIMIT,
   PAGES_INDEX_MAX_LIMIT,
 } from "../shared/pages-list.ts";
@@ -12,13 +12,14 @@ import {
   SURFACE_FILE_SUFFIX,
   type PageIndexRow,
   type PageInfo,
-  type PageListDrill,
   type PageListEntry,
   type PageListIndex,
+  type PageListSubtree,
   type PagesIndexPush,
 } from "../shared/protocol.ts";
 import { atomicWrite } from "./fsutil.ts";
 import { PathRoot } from "./path-root.ts";
+import { watchTree } from "./tree-watch.ts";
 
 function normalizePagesInput(input: string): string {
   const trimmed = input.trim();
@@ -27,14 +28,17 @@ function normalizePagesInput(input: string): string {
   return cleaned.replace(/^pages\//, "");
 }
 
+/** A file the page tree lists: a markdown page or a surface document (a rendered page the Pages navigator shows too). */
+function isListedPageFile(name: string): boolean {
+  return name.endsWith(".md") || name.endsWith(SURFACE_FILE_SUFFIX);
+}
+
 /** Markdown pages under one directory. The tools, the UI RPCs and the watcher all go through this one class. */
 export class PagesService {
   readonly dir: string;
   readonly #paths: PathRoot;
   #known = new Map<string, PageIndexRow>();
-  #watcher: FSWatcher | undefined;
-  #timer: NodeJS.Timeout | undefined;
-  #poll: NodeJS.Timeout | undefined;
+  #watcher: { stop(): void } | undefined;
   #stamp = "";
   #listeners = new Set<(change: PagesIndexPush) => void>();
 
@@ -48,7 +52,7 @@ export class PagesService {
   resolvePath(input: string): { rel: string; abs: string } {
     const cleaned = normalizePagesInput(input);
     if (cleaned === "" || cleaned.endsWith("/")) throw new Error("page path is empty");
-    return this.#resolveSegments(input, cleaned.endsWith(".md") ? cleaned : `${cleaned}.md`);
+    return this.#resolveSegments(input, isListedPageFile(cleaned) ? cleaned : `${cleaned}.md`);
   }
 
   #resolveSegments(input: string, rel: string): { rel: string; abs: string } {
@@ -91,9 +95,9 @@ export class PagesService {
     return { path: cleaned };
   }
 
-  drill(input: { path?: string; depth?: number; limit?: number } = {}): PageListDrill {
-    const depth = Math.max(1, input.depth ?? PAGES_DRILL_DEFAULT_DEPTH);
-    const limit = Math.min(Math.max(1, input.limit ?? PAGES_DRILL_DEFAULT_LIMIT), PAGES_DRILL_MAX_LIMIT);
+  list(input: { path?: string; depth?: number; limit?: number } = {}): PageListSubtree {
+    const depth = Math.max(1, input.depth ?? PAGES_LIST_DEFAULT_DEPTH);
+    const limit = Math.min(Math.max(1, input.limit ?? PAGES_LIST_DEFAULT_LIMIT), PAGES_LIST_MAX_LIMIT);
     const { rel: baseRel, abs: baseAbs } = this.#resolveFolder(input.path ?? "");
     const entries: PageListEntry[] = [];
     let truncated = false;
@@ -115,7 +119,7 @@ export class PagesService {
         if (truncated) return;
         if (entry.name.startsWith(".")) continue;
         const name = entry.name;
-        const listed = entry.isDirectory() || (entry.isFile() && name.endsWith(".md"));
+        const listed = entry.isDirectory() || (entry.isFile() && isListedPageFile(name));
         if (!listed) continue;
         if (entries.length >= limit) {
           truncated = true;
@@ -157,7 +161,7 @@ export class PagesService {
         if (entry.name.startsWith(".")) continue;
         const full = join(abs, entry.name);
         if (entry.isDirectory()) walk(full);
-        else if (entry.name.endsWith(".md")) {
+        else if (isListedPageFile(entry.name)) {
           let stat;
           try {
             stat = statSync(full);
@@ -183,7 +187,6 @@ export class PagesService {
   create(path: string, content: string): PageInfo {
     const { rel, abs } = this.resolvePath(path);
     if (existsSync(abs)) throw new Error(`page "${rel}" already exists; use pages_update`);
-    mkdirSync(dirname(abs), { recursive: true });
     atomicWrite(abs, content);
     return this.#info(rel, abs, content);
   }
@@ -201,7 +204,6 @@ export class PagesService {
     const cleaned = normalizePagesInput(input);
     if (!cleaned.endsWith(SURFACE_FILE_SUFFIX)) throw new Error(`surface path must end in "${SURFACE_FILE_SUFFIX}"`);
     const { rel: resolved, abs } = this.#resolveSegments(input, cleaned);
-    mkdirSync(dirname(abs), { recursive: true });
     atomicWrite(abs, content);
     const mtimeMs = Math.round(statSync(abs).mtimeMs);
     if (this.#watcher) {
@@ -238,7 +240,7 @@ export class PagesService {
         if (entry.isDirectory()) {
           parts.push(`${full}/`);
           walk(full);
-        } else if (entry.name.endsWith(".md") || entry.name.endsWith(".surface.json")) {
+        } else if (isListedPageFile(entry.name)) {
           const stat = statSync(full);
           parts.push(`${full}:${stat.size}:${Math.round(stat.mtimeMs)}`);
         }
@@ -267,8 +269,7 @@ export class PagesService {
     for (const path of this.#known.keys()) if (!next.has(path)) changed.push(path);
     if (structureChanged && changed.length === 0) changed.push("");
     this.#known = next;
-    const unique = [...new Set(changed)];
-    return { changed: unique, updates };
+    return { changed, updates };
   }
 
   onChange(listener: (change: PagesIndexPush) => void): () => void {
@@ -283,20 +284,10 @@ export class PagesService {
       const change = this.scan();
       if (change.changed.length > 0) for (const listener of this.#listeners) listener(change);
     };
-    this.#watcher = watch(this.dir, { recursive: true }, () => {
-      clearTimeout(this.#timer);
-      this.#timer = setTimeout(emit, 80);
-    });
-    // Node's recursive watcher can lose a file after an atomic rename replaced it; a stat-only poll is the safety net.
-    this.#poll = setInterval(() => {
-      if (this.#fingerprint() !== this.#stamp) emit();
-    }, 700);
-    this.#poll.unref();
+    this.#watcher = watchTree(this.dir, { dirty: () => this.#fingerprint() !== this.#stamp, emit });
   }
 
   stop(): void {
-    clearTimeout(this.#timer);
-    clearInterval(this.#poll);
-    this.#watcher?.close();
+    this.#watcher?.stop();
   }
 }

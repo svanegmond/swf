@@ -1,4 +1,4 @@
-// Container entry: seed an empty SWF_ROOT once, then serve. Program stays under /opt/swf.
+// Container entry: seed an empty SWF_ROOT once, then serve. The program stays in the image workdir.
 import { cpSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";

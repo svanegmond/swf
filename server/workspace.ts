@@ -106,7 +106,6 @@ export class WorkspaceService {
   }
 
   write(input: string, content: string): { path: string; mtimeMs: number } {
-    if (typeof content !== "string") throw new Error("content is required");
     const { rel, abs } = this.#file(input);
     atomicWrite(abs, content);
     return { path: rel, mtimeMs: Math.round(statSync(abs).mtimeMs) };
@@ -121,7 +120,6 @@ export class WorkspaceService {
   }
 
   upload(input: string, bytesBase64: string): { path: string; mtimeMs: number; size: number } {
-    if (typeof bytesBase64 !== "string") throw new Error("bytesBase64 is required");
     const { rel, abs } = this.#file(input);
     atomicWrite(abs, Buffer.from(bytesBase64, "base64"));
     const stat = statSync(abs);

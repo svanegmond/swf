@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { store, useConfig } from "./store.ts";
+import { store, useApp, useConfig } from "./store.ts";
 
-export type SkillRow = { name: string; description: string; tokens: number };
+type SkillRow = { name: string; description: string; tokens: number };
 
 /** Skills whose name or description contains every word of `query`, in library order. */
 export function filterSkills(skills: readonly SkillRow[], query: string): SkillRow[] {
@@ -12,15 +12,17 @@ export function filterSkills(skills: readonly SkillRow[], query: string): SkillR
   });
 }
 
-/** The skills library, as `skills_list` returns it; read again when `skillsDir` changes. */
+/** The skills library, as `skills_list` returns it; read once connected, and again on reconnect or when `skillsDir` changes. */
 export function useSkills(): SkillRow[] {
   const dir = useConfig("settings")?.skillsDir;
+  const { connected } = useApp();
   const [skills, setSkills] = useState<SkillRow[]>([]);
   useEffect(() => {
+    if (!connected) return;
     let live = true;
-    void store.rpc<SkillRow[]>("skills_list").then((rows) => live && setSkills(rows)).catch(() => {});
+    void store.read<SkillRow[]>("Could not list skills", "skills_list").then((rows) => live && rows && setSkills(rows));
     return () => void (live = false);
-  }, [dir]);
+  }, [dir, connected]);
   return skills;
 }
 

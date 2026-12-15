@@ -1,10 +1,16 @@
 import { useEffect, useRef, useState } from "react";
+import { THEMES } from "../../shared/themes.ts";
+import { TYPEFACES } from "../../shared/typefaces.ts";
 import { Bar } from "./bars.tsx";
-import { ACTIONS, combos, comboOf } from "./hotkeys.ts";
+import { ACTIONS, combos, comboOf, isStopChord, ROSTER_SEAT_COMBOS, selectedText } from "./hotkeys.ts";
+import type { HotkeyActionId } from "../../shared/ui-ids.ts";
 import { AgentPanel } from "./panels/AgentPanel.tsx";
-import { FocusPanel } from "./panels/FocusPanel.tsx";
-import { flatMarkdownPathsFromMtimes } from "./files.ts";
-import { ListsPanel } from "./panels/ListsPanel.tsx";
+import { Deck } from "./deck/Deck.tsx";
+import { ViewerPanel } from "./panels/ViewerPanel.tsx";
+import { flatPagePathsFromMtimes } from "./files.ts";
+import { NavigatorPanel } from "./panels/NavigatorPanel.tsx";
+import { CollectionPopover } from "./collections/CollectionDetail.tsx";
+import { switchAgent } from "./collections/crew-switch.ts";
 import { SettingsModal } from "./settings/Modal.tsx";
 import { useNarrow } from "./layout.ts";
 import { runningConversationIds, useRun } from "./run-state.ts";
@@ -13,8 +19,10 @@ import { chromeFor, EMPTY_BADGE_LATCH, stepBadge, type TabBadge } from "./tab-ba
 import { uiState, useUi } from "./uistate.ts";
 import { BrowseModels } from "./model/BrowseModels.tsx";
 import { useTeam } from "./team.ts";
+import { openRoom, useTalkRoom } from "./rooms.ts";
+import { TEAM_ROOM } from "../../shared/team.ts";
 
-/** Drag handle between panels; persists width via uiState.setWidth. */
+/** Drag handle on the edge of Crew (its right) or Talk (its left, so dragging left widens it); persists that panel's width via uiState.setWidth. */
 function Splitter({ panel }: { panel: "lists" | "agent" }) {
   return (
     <div
@@ -22,7 +30,7 @@ function Splitter({ panel }: { panel: "lists" | "agent" }) {
       data-resize={panel}
       role="separator"
       aria-orientation="vertical"
-      aria-label={panel === "lists" ? "Resize files panel" : "Resize agent panel"}
+      aria-label={panel === "lists" ? "Resize Navigator" : "Resize Talk"}
       onPointerDown={(event) => {
         event.preventDefault();
         const startX = event.clientX;
@@ -31,8 +39,8 @@ function Splitter({ panel }: { panel: "lists" | "agent" }) {
         target.setPointerCapture(event.pointerId);
         target.classList.add("dragging");
         const onMove = (move: PointerEvent) => {
-          const dx = move.clientX - startX;
-          uiState.setWidth(panel, panel === "lists" ? start + dx : start - dx);
+          const dx = (move.clientX - startX) * (panel === "agent" ? -1 : 1);
+          uiState.setWidth(panel, start + dx);
         };
         const onUp = () => {
           target.classList.remove("dragging");
@@ -48,18 +56,18 @@ function Splitter({ panel }: { panel: "lists" | "agent" }) {
 }
 
 /**
- * Themes are CSS variables: switching one only swaps the variables on <html>; no code, no reload. A selected member's
- * accent replaces the theme's for the whole chrome.
+ * Themes and typefaces are CSS variables: switching one only swaps the variables on <html>; no code, no reload. A selected
+ * member's accent replaces the theme's for the whole chrome.
  */
 function useTheme() {
   const ui = useConfig("ui");
-  const themes = useConfig("themes");
   const { selected } = useTeam();
   const accent = selected.member === undefined ? undefined : selected.accent;
   useEffect(() => {
-    if (!ui || !themes) return;
+    if (!ui) return;
     const vars = {
-      ...(themes[ui.theme]?.vars ?? themes.default?.vars ?? {}),
+      ...THEMES[ui.theme].vars,
+      ...TYPEFACES[ui.typeface ?? "system"].vars,
       ...(accent === undefined ? {} : { "--accent": accent, "--accent-soft": `color-mix(in srgb, ${accent} 16%, transparent)` }),
     };
     const root = document.documentElement;
@@ -68,11 +76,11 @@ function useTheme() {
     return () => {
       for (const name of Object.keys(vars)) root.style.removeProperty(name);
     };
-  }, [ui?.theme, themes, accent]);
+  }, [ui?.theme, ui?.typeface, accent]);
 }
 
-function paintTabBadge(badge: TabBadge): void {
-  const view = chromeFor(document.title, badge);
+function paintTabBadge(title: string, badge: TabBadge): void {
+  const view = chromeFor(title, badge);
   document.title = view.title;
   const existing = document.getElementById("swf-tab-badge");
   if (view.faviconHref === undefined) {
@@ -89,6 +97,7 @@ function paintTabBadge(badge: TabBadge): void {
 }
 
 function useTabBadge() {
+  const title = useConfig("ui")?.title;
   const runningKey = runningConversationIds(useApp().convs).join(",");
   const latch = useRef(EMPTY_BADGE_LATCH);
   const [hidden, setHidden] = useState(() => document.hidden);
@@ -101,8 +110,14 @@ function useTabBadge() {
     const runningIds = runningKey.length === 0 ? [] : runningKey.split(",").map(Number);
     const stepped = stepBadge(latch.current, { runningIds, hidden });
     latch.current = stepped.latch;
-    paintTabBadge(stepped.badge);
-  }, [runningKey, hidden]);
+    if (title !== undefined) paintTabBadge(title, stepped.badge);
+  }, [runningKey, hidden, title]);
+}
+
+const CONVERSATION_ACTIONS: ReadonlySet<string> = new Set<HotkeyActionId>(["agent-stop", "agent-compact"]);
+
+function actionApplies(action: string, roomShown: boolean): boolean {
+  return !(roomShown && CONVERSATION_ACTIONS.has(action));
 }
 
 export function App() {
@@ -113,20 +128,22 @@ export function App() {
   const state = useUi();
   const narrow = useNarrow();
   const { busy, conversationId } = useRun();
-  const team = useTeam().agents.length > 1;
+  const { agents, selected } = useTeam();
+  const team = agents.length > 1;
+  const roomShown = useTalkRoom() !== undefined;
   const input = useRef<HTMLTextAreaElement>(null);
   // the handler reads current values through a ref so it never goes stale
-  const live = useRef({ busy, conversationId, ui, fileMtimes: app.fileMtimes, state, narrow, team });
-  live.current = { busy, conversationId, ui, fileMtimes: app.fileMtimes, state, narrow, team };
+  const live = useRef({ busy, conversationId, ui, fileMtimes: app.fileMtimes, state, narrow, team, roomShown, agents, selected });
+  live.current = { busy, conversationId, ui, fileMtimes: app.fileMtimes, state, narrow, team, roomShown, agents, selected };
 
-  // Opening a page or view on a phone jumps to Focus so the content is visible.
+  // Opening a document on a phone jumps to the Viewer so it is visible.
   const lastSelection = useRef(app.selection);
   useEffect(() => {
     if (!narrow) {
       lastSelection.current = app.selection;
       return;
     }
-    if (lastSelection.current !== app.selection && (app.selection.kind === "file" || app.selection.kind === "view" || app.selection.kind === "diff")) {
+    if (lastSelection.current !== app.selection && app.selection.kind !== "none") {
       uiState.setNarrowPanel("focus");
     }
     lastSelection.current = app.selection;
@@ -134,37 +151,60 @@ export function App() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const { busy, conversationId, ui, state, narrow, team } = live.current;
+      const { busy, conversationId, ui, state, narrow, team, roomShown, agents, selected } = live.current;
+      if (state.capturing) return; // the Hotkeys section is waiting for a key
+      if (isStopChord(event, selectedText(event.target))) {
+        event.preventDefault();
+        if (busy && actionApplies("agent-stop", roomShown)) store.abort();
+        return;
+      }
       const combo = comboOf(event);
       if (combo === "") return;
-      if (state.capturing) return; // the Hotkeys section is waiting for a key
       const target = event.target as HTMLElement;
       const typing = target.tagName === "TEXTAREA" || target.tagName === "INPUT" || target.tagName === "SELECT";
       if (combo === "Escape") {
         if (state.settingsOpen) uiState.closeSettings();
         else if (typing) target.blur();
-        else if (busy) store.abort();
+        else if (busy && actionApplies("agent-stop", roomShown)) store.abort();
         return;
       }
       const action = combos(ui?.hotkeys).get(combo);
       const cmd = combo.startsWith("Cmd+");
-      if (typing && !cmd) return;
-      if (!cmd && (event.metaKey || event.ctrlKey || event.altKey)) return;
+      const alt = combo.startsWith("Alt+");
+      // Option chords act while typing too: the composer keeps its text, the chord's character never lands in it.
+      if (typing && !cmd && !alt) return;
+      if (!cmd && !alt && (event.metaKey || event.ctrlKey)) return;
+      const seat = ROSTER_SEAT_COMBOS.indexOf(combo as (typeof ROSTER_SEAT_COMBOS)[number]);
+      if (seat >= 0) {
+        event.preventDefault();
+        if (team && agents[seat]) {
+          const moved = switchAgent(agents[seat]!.handle);
+          if (moved !== undefined && narrow) uiState.setNarrowPanel("lists");
+        }
+        return;
+      }
       if (action) {
         event.preventDefault();
+        if (!actionApplies(action, roomShown)) return;
         switch (action) {
           case "panel-list": return narrow ? uiState.setNarrowPanel("lists") : uiState.togglePanel("lists");
           case "panel-page": return narrow ? uiState.setNarrowPanel("focus") : uiState.togglePanel("focus");
           case "panel-agent": return narrow ? uiState.setNarrowPanel("agent") : uiState.togglePanel("agent");
-          case "page-unfocus": return store.select({ kind: "none" });
+          case "panel-deck": return uiState.setDeck({ open: !state.deck.open });
+          case "page-unfocus": return store.close();
           case "agent-message":
             if (narrow) uiState.setNarrowPanel("agent");
             return void input.current?.focus();
           case "agent-stop": return void (busy && store.abort());
-          case "agent-queue": return uiState.set({ mode: state.mode === "steer" ? "followUp" : "steer" });
-          case "agent-new": return void store.newSession();
-          case "agent-compact": return void store.rpc("context_compact", { conv: conversationId });
-          case "team-picker": return void (team && uiState.set({ teamOpen: true }));
+          case "agent-compact": return void store.compact(conversationId);
+          case "agent-next":
+          case "agent-prev": {
+            if (state.settingsOpen || agents.length < 2) return;
+            const step = action === "agent-next" ? 1 : -1;
+            const at = agents.findIndex((agent) => agent.handle === selected.handle);
+            return void switchAgent(agents[(at + step + agents.length) % agents.length]!.handle);
+          }
+          case "room-team": return void (team && openRoom(TEAM_ROOM));
           case "settings-open": return state.settingsOpen ? uiState.closeSettings() : uiState.openSettings();
           default: {
             const section = ACTIONS.find((candidate) => candidate.id === action)?.section;
@@ -174,8 +214,8 @@ export function App() {
         }
       }
       if (!typing && /^[1-9]$/.test(combo)) {
-        const path = flatMarkdownPathsFromMtimes(live.current.fileMtimes)[Number(combo) - 1];
-        if (path) store.select({ kind: "file", path });
+        const path = flatPagePathsFromMtimes(live.current.fileMtimes)[Number(combo) - 1];
+        if (path) store.open({ kind: "file", path });
       }
     };
     window.addEventListener("keydown", onKey);
@@ -201,12 +241,18 @@ export function App() {
     <div className={`app${narrow ? " narrow" : ""}`} data-narrow={narrow || undefined}>
       <Bar name="global" />
       <main className="panels">
-        {showLists && <ListsPanel />}
+        {showLists && <NavigatorPanel />}
         {!narrow && showLists && (showFocus || showAgent) && <Splitter panel="lists" />}
-        {showFocus && <FocusPanel />}
-        {!narrow && showAgent && showFocus && <Splitter panel="agent" />}
-        {showAgent && <AgentPanel inputRef={input} />}
+        <div className="work">
+          <div className="work-row">
+            {showFocus && <ViewerPanel />}
+            {!narrow && showAgent && showFocus && <Splitter panel="agent" />}
+            {showAgent && <AgentPanel inputRef={input} />}
+          </div>
+          <Deck />
+        </div>
       </main>
+      <CollectionPopover />
       {state.settingsOpen && <SettingsModal />}
       <BrowseModels />
     </div>

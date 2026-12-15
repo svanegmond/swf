@@ -4,7 +4,7 @@
 FROM node:22-bookworm-slim AS build
 WORKDIR /build
 COPY package.json package-lock.json .npmrc ./
-# node-pty publishes macOS and Windows prebuilds only, so the image compiles the native module.
+# node-pty (the /pty route) publishes macOS and Windows prebuilds only, so the image compiles the native module.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends python3 make g++ \
  && rm -rf /var/lib/apt/lists/*

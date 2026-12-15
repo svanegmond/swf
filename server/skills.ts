@@ -7,11 +7,11 @@ const NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
 const SLASH = /^\/([a-z0-9][a-z0-9_-]{0,63})(?:\s+([\s\S]*))?$/;
 
-export type SkillSummary = { name: string; description: string; tokens: number };
-export type ParsedSkill = { name: string | undefined; description: string; body: string };
+type SkillSummary = { name: string; description: string; tokens: number };
+type ParsedSkill = { name: string | undefined; description: string; body: string };
 
 /** The rough size of a skill in model tokens: characters over four. */
-export const estimateTokens = (text: string): number => Math.ceil(text.length / 4);
+const estimateTokens = (text: string): number => Math.ceil(text.length / 4);
 
 function scalar(raw: string): string {
   const value = raw.trim();
@@ -39,12 +39,15 @@ function frontmatterFields(block: string, keys: string[]): Record<string, string
 }
 
 /** Split a SKILL.md into its name, description and body (frontmatter removed). */
-export function parseSkill(text: string): ParsedSkill {
+function parseSkill(text: string): ParsedSkill {
   const match = FRONTMATTER.exec(text);
   if (!match) return { name: undefined, description: "", body: text.trim() };
   const fields = frontmatterFields(match[1]!, ["name", "description"]);
   return { name: fields.name || undefined, description: fields.description ?? "", body: text.slice(match[0].length).trim() };
 }
+
+/** The catalog's one sentence: what the two tools do. Policy's words. */
+const CATALOG_SENTENCE = "`swf call skills_list` shows when to use each skill; `swf call skills_read name=<skill>` loads one.";
 
 /**
  * The skills library: `<dir>/<name>/SKILL.md`, read in place. The one implementation behind the `skills_*` operations,
@@ -82,6 +85,15 @@ export class SkillsLibrary {
       const parsed = parseSkill(this.read(name));
       return { name, description: parsed.description, tokens: estimateTokens(parsed.body) };
     });
+  }
+
+  /**
+   * The names-only catalog every seat's prompt carries: one sentence, then the names. Empty when the library
+   * has no skill. A pure function of the directory listing, so the prefix stays byte-identical between requests.
+   */
+  catalog(): string {
+    const names = this.names();
+    return names.length === 0 ? "" : `## Skills library\n\n${CATALOG_SENTENCE}\n\n${names.join(", ")}`;
   }
 
   /**

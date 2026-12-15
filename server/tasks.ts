@@ -68,7 +68,7 @@ export class TasksService {
         abortRequested: node.abortRequested,
         status: node.state.status,
         phase: "phase" in node.state ? node.state.phase : null,
-        until: node.state.status === "sleeping" ? node.state.until : null,
+        until: node.state.status === "sleeping" ? (node.state.until ?? null) : null,
         waitingOn: node.state.status === "waiting" ? node.state.on.map((id) => id as number) : [],
         blocked: node.blocked ?? null,
         conversations: node.conversations.map((id) => id as number),

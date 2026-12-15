@@ -5,10 +5,10 @@
 export const KNOWN_EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 export type ReasoningEffort = string;
 
-export const EFFORT_SLUG_PATTERN = /^[a-z][a-z0-9_-]*$/;
+const EFFORT_SLUG_PATTERN = /^[a-z][a-z0-9_-]*$/;
 
 /** The pinned pi-durable `configure()` takes this vocabulary (ModelThinkingLevel). */
-export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
 
 const TO_THINKING: Record<(typeof KNOWN_EFFORTS)[number], ThinkingLevel> = {

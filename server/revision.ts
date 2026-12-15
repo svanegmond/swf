@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { CODE_ROOT } from "./paths.ts";
 
 /**
- * Running source revision: `REVISION` beside the install (deploy writes `/opt/swf/REVISION`),
+ * Running source revision: a `REVISION` file beside the install,
  * else `git rev-parse HEAD` in a development checkout, else `null`.
  */
 export function readRevision(codeRoot: string = CODE_ROOT): string | null {

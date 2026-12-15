@@ -1,23 +1,22 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, resolve, sep } from "node:path";
-import { copyJson } from "@earendil-works/chord";
-import { AgentDoc, defineExtension, hook, ROOT_CONVERSATION_ID, section, ToolTask, type ToolRegistration } from "@earendil-works/pi-durable";
+import { join, resolve } from "node:path";
+import { copyJson } from "@earendil-works/chord/json";
+import { AgentDoc, defineExtension, hook, section, ToolTask, type ToolRegistration } from "@earendil-works/pi-durable";
 import type { BranchService } from "../branches.ts";
 import type { EffectiveSettings } from "../effective-settings.ts";
+import type { Settings } from "../config-schema.ts";
 import type { PromptLayer, UnionSnippet } from "../../shared/protocol.ts";
-import { CODE_ROOT } from "../paths.ts";
 import { getSkillsLibrary } from "../skills.ts";
 import { type Snippet, SnippetsService } from "../snippets.ts";
-import { fill, shippedPrompt } from "../prompt-text.ts";
+import { fill, promptPath, promptText, REVIEW_SEAT, shippedPrompt } from "../prompt-text.ts";
 import { agentPromptFile, conversationOwner, type TeamAgent } from "../team.ts";
 
-export type PromptParts = { base: string; snippets: { name: string; text: string }[] };
+type PromptParts = { base: string; snippets: { name: string; text: string }[] };
 
 const MARKER = /^<!--\s*section:\s*([A-Za-z0-9_-]+)\s*-->\s*$/;
 
 /** Split SYSTEM_PROMPT.md: text before the first marker is always on; each `<!-- section: name -->` is a snippet. */
-export function parsePrompt(text: string): PromptParts {
+function parsePrompt(text: string): PromptParts {
   const parts: PromptParts = { base: "", snippets: [] };
   let current: { name: string; lines: string[] } | undefined;
   const baseLines: string[] = [];
@@ -35,7 +34,7 @@ export function parsePrompt(text: string): PromptParts {
 }
 
 const caches = new Map<string, { mtimeMs: number; size: number; parts: PromptParts }>();
-export function readPromptParts(file: string): PromptParts {
+function readPromptParts(file: string): PromptParts {
   try {
     const stat = statSync(file);
     const cache = caches.get(file);
@@ -49,7 +48,7 @@ export function readPromptParts(file: string): PromptParts {
 }
 
 /** Inline sections in SYSTEM_PROMPT.md plus file snippets — the union `composePrompt` uses. */
-export function unionSnippets(parts: PromptParts, files: Snippet[]): UnionSnippet[] {
+function unionSnippets(parts: PromptParts, files: Snippet[]): UnionSnippet[] {
   const inline = parts.snippets.filter((snippet) => !files.some((file) => file.name === snippet.name));
   return [
     ...inline.map((snippet) => ({ name: snippet.name, source: "inline" as const, text: snippet.text })),
@@ -59,40 +58,6 @@ export function unionSnippets(parts: PromptParts, files: Snippet[]): UnionSnippe
 
 export function unionSnippetsForFile(promptFile: string, snippets: SnippetsService): UnionSnippet[] {
   return unionSnippets(readPromptParts(promptFile), snippets.list());
-}
-
-/** Real path of `path`, resolving symlinks through the nearest existing ancestor. */
-function realish(path: string): string {
-  let probe = resolve(path);
-  const tail: string[] = [];
-  while (!existsSync(probe) && dirname(probe) !== probe) {
-    tail.unshift(probe.slice(dirname(probe).length + 1));
-    probe = dirname(probe);
-  }
-  return resolve(realpathSync(probe), ...tail);
-}
-
-/**
- * Scope: `write` and `edit` may touch the workspace, the conversation's `cwd` (relative paths resolve there, as in the
- * tool env), the temp directory, and the install (`CODE_ROOT`). `read` may also reach the install. `bash` cannot be fenced in process; this guard keeps the honest mistakes
- * (and prompt-injected reads of ~/.ssh) out, it is not a sandbox.
- */
-export function pathBlock(
-  workspace: string,
-  name: string,
-  args: Record<string, unknown>,
-  cwd: string = workspace,
-  codeRoot: string = CODE_ROOT,
-): string | undefined {
-  if (!["read", "write", "edit"].includes(name)) return undefined;
-  const raw = args.path ?? args.file_path;
-  if (typeof raw !== "string") return undefined;
-  const target = realish(isAbsolute(raw) ? raw : resolve(cwd, raw));
-  const roots = [realish(workspace), realish(cwd), realish(tmpdir())];
-  const code = realish(codeRoot);
-  if (roots.some((root) => target === root || target.startsWith(root + sep))) return undefined;
-  if (target === code || target.startsWith(code + sep)) return undefined;
-  return `${raw} is outside this factory's directory (${workspace}${cwd === workspace ? "" : ` or ${cwd}`}). File tools are scoped to the workspace, the working directory, the temp directory, and the install.`;
 }
 
 const installText = (name: string): string => shippedPrompt(name).trim();
@@ -105,31 +70,18 @@ function selfModProtocol(): string {
   return match?.[1]?.trim() ?? "";
 }
 
-/** Mode prompt with the private self-mod source block removed so it never reaches the agent. */
-function modePrompt(name: "mint" | "mount"): string {
-  return installText(name).replace(SELF_MOD_SOURCE, "").trim();
-}
+/** Whether the workspace is a copy of swf's own source, the only place mint.md's claims about it are true. */
+const holdsSwfSource = (workspace: string): boolean => existsSync(join(workspace, "server", "prompt"));
 
 /**
- * The swf-owned layer of the system prompt: `server/prompt/base.md` plus the fragment for the workspace's mode. A
- * workspace that is the install itself (a mint, or the checkout) owns its source; any other workspace is a mount.
- * A pure function of the install and workspace, so it is byte-identical on every request.
+ * The swf-owned layer of the system prompt: `server/prompt/base.md`, plus `mint.md` (the workspace is its own copy of swf) when
+ * the workspace holds swf source. A pure function of the workspace's kind and whether the factory has a team, so it is
+ * byte-identical on every request. A team's seats get no self-modification protocol: their charters give the source workflow.
  */
-export function workspaceBase(workspace: string, codeRoot: string = CODE_ROOT): string {
-  const mint = realpathSync(workspace) === realpathSync(codeRoot);
-  const protocol = selfModProtocol();
-  const selfMod = !protocol
-    ? ""
-    : mint
-      ? protocol
-      : [
-          `The source-editing instructions below apply to \`${codeRoot}\`; run shell commands from that directory.`,
-          "",
-          protocol,
-        ].join("\n");
-  const text = modePrompt(mint ? "mint" : "mount")
-    .replaceAll("{{codeRoot}}", codeRoot)
-    .replaceAll("{{selfMod}}", selfMod);
+export function workspaceBase(workspace: string, team = false): string {
+  if (!holdsSwfSource(workspace)) return `${installText("base").trimEnd()}\n`;
+  const protocol = team ? "" : selfModProtocol();
+  const text = installText("mint").replace(SELF_MOD_SOURCE, "").replaceAll("{{selfMod}}", protocol).trim();
   return `${installText("base")}\n\n${text}`.replace(/\n{3,}/g, "\n\n").trimEnd() + "\n";
 }
 
@@ -139,7 +91,7 @@ const MUST_KNOW = /<!--\s*agent:\s*must-know\s*-->([\s\S]*?)<!--\s*\/agent\s*-->
  * The project's must-know facts: the `<!-- agent: must-know -->` block of AGENTS.md in the workspace root, then in `cwd`
  * when it is a different directory. A file with no block gets one pointer line, never its whole text.
  */
-export function projectFacts(workspace: string, cwd?: string): string {
+function projectFacts(workspace: string, cwd?: string): string {
   const seen: string[] = [];
   const facts: string[] = [];
   for (const dir of [workspace, cwd]) {
@@ -163,10 +115,16 @@ export function factoryPromptLayers(base: string, effective: EffectiveSettings, 
   const merged = unionSnippets(parts, snippets.list());
   const facts = projectFacts(workspace, cwd);
   const { skillsDir, pinnedSkills } = effective.settings;
-  const pinned = getSkillsLibrary(skillsDir).pinned(pinnedSkills);
+  const library = getSkillsLibrary(skillsDir);
+  const catalog = library.catalog();
+  const pinned = library.pinned(pinnedSkills);
   const systemRendered = fill(parts.base, vars);
+  // A team member (not Lead) reads `member.md` between the base and its own charter.
+  const memberRaw = agent === undefined || agent.handle === "lead" ? undefined : promptText("member", effective.store.dir);
+  const memberText = memberRaw === undefined ? "" : fill(memberRaw.trim(), vars);
   return [
     { name: "base", kind: "base", sourcePath: null, overridden: false, editable: false, renderedText: base, rawTemplate: base, templateChars: base.length, renderedChars: base.length },
+    ...(memberRaw === undefined ? [] : [{ name: "member", kind: "conversation" as const, sourcePath: promptPath("member", effective.store.dir), overridden: existsSync(join(effective.store.dir, "prompts", "member.md")), editable: true, renderedText: memberText, rawTemplate: memberRaw, templateChars: memberRaw.length, renderedChars: memberText.length }]),
     { name: "system", kind: "agent", sourcePath: file, overridden: existsSync(file), editable: true, renderedText: systemRendered, rawTemplate: raw, templateChars: raw.length, renderedChars: systemRendered.length },
     ...merged.filter((snippet) => toggles[snippet.name] !== false).map((snippet): PromptLayer => {
       const text = fill(snippet.text, vars);
@@ -182,31 +140,33 @@ export function factoryPromptLayers(base: string, effective: EffectiveSettings, 
         renderedChars: text.length,
       };
     }),
+    ...(catalog ? [{ name: "skills-catalog", kind: "skills" as const, sourcePath: null, overridden: false, editable: false, renderedText: catalog, rawTemplate: catalog, templateChars: catalog.length, renderedChars: catalog.length }] : []),
     ...(pinned ? [{ name: "skills", kind: "skills" as const, sourcePath: null, overridden: false, editable: false, renderedText: pinned, rawTemplate: pinned, templateChars: pinned.length, renderedChars: pinned.length }] : []),
     ...(facts ? [{ name: "project", kind: "project" as const, sourcePath: null, overridden: false, editable: false, renderedText: facts, rawTemplate: facts, templateChars: facts.length, renderedChars: facts.length }] : []),
   ];
 }
 
-/** Install base, this agent's system prompt, enabled snippets, pinned skills, then project facts. */
-export function composePrompt(base: string, effective: EffectiveSettings, promptFile: string, snippets: SnippetsService, workspace: string, agent?: TeamAgent): string {
+/** Install base, a member's `member.md`, this agent's system prompt, enabled snippets, pinned skills, then project facts. */
+function composePrompt(base: string, effective: EffectiveSettings, promptFile: string, snippets: SnippetsService, workspace: string, agent?: TeamAgent): string {
   return factoryPromptLayers(base, effective, promptFile, snippets, workspace, agent).map((layer) => layer.renderedText).filter(Boolean).join("\n\n");
 }
 
-/** The factory extension: always on. Its sections are the install's base and, on a branch, the branch prompt. */
+/** Whether the roster has a member besides Lead: a team, whose seats follow their charters. */
+export const hasTeam = (settings: Settings): boolean => Object.keys(settings.team.members).length > 0;
+
+/** The factory extension: always on. Its sections are the install's base, on a branch the branch prompt, and for Lead with no review seat the review task. */
 export function createFactoryExtension(effective: EffectiveSettings, promptFile: string, workspace: string, snippets: SnippetsService, tools: ToolRegistration<any>[], branches: BranchService) {
-  const base = workspaceBase(workspace);
+  const bases = { alone: workspaceBase(workspace), team: workspaceBase(workspace, true) };
   return defineExtension({
     name: "factory",
     tools,
     hooks: [hook(ToolTask, { beforeTool: async (call, api, context) => {
-      const cwd = (await api.snapshot(AgentDoc, api.conversationId, context))?.cwd ?? workspace;
-      const block = pathBlock(workspace, call.name, call.arguments as Record<string, unknown>, cwd);
-      if (block) return { block };
       if (!["read", "write", "edit"].includes(call.name)) return undefined;
+      const cwd = (await api.snapshot(AgentDoc, api.conversationId, context))?.cwd ?? workspace;
       const key = typeof call.arguments.path === "string" ? "path" : "file_path";
       const raw = call.arguments[key];
       if (typeof raw !== "string") return undefined;
-      // Keep execution on the checked path if cwd changes before the tool builds its environment.
+      // Resolve against the cwd now, so the call keeps its path if cwd changes before the tool builds its environment.
       const args = copyJson(call.arguments);
       if (args === null || typeof args !== "object" || Array.isArray(args)) throw new Error("tool arguments must be an object");
       args[key] = resolve(cwd, raw);
@@ -217,12 +177,18 @@ export function createFactoryExtension(effective: EffectiveSettings, promptFile:
         "factory",
         async (input, context) => {
           const agent = (await conversationOwner(input.conversationId, input.read, effective.settings, context))?.agent;
-          return composePrompt(base, effective, promptFile, snippets, workspace, agent);
+          return composePrompt(hasTeam(effective.settings) ? bases.team : bases.alone, effective, promptFile, snippets, workspace, agent);
         },
         { tag: false },
       ),
+      // Lead only, while no member is the review seat (an empty roster included): how to get a PR reviewed.
+      section("review-task", async ({ conversationId, read }, context) => {
+        if (effective.settings.team.members[REVIEW_SEAT] !== undefined) return undefined;
+        const owner = await conversationOwner(conversationId, read, effective.settings, context);
+        if (owner?.agent.handle !== "lead" || owner.isBranch) return undefined;
+        return fill(promptText("review-task", effective.store.dir).trim(), { charter: promptPath("review", effective.store.dir) });
+      }),
       section("branch", async ({ conversationId }, context) => {
-        if (conversationId === ROOT_CONVERSATION_ID) return;
         const vars = await branches.promptVars(conversationId, context);
         if (vars !== undefined) return fill(shippedPrompt("branch").trim(), vars);
       }),

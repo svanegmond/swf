@@ -10,8 +10,8 @@ import { loadCatalog, useCatalog } from "./catalog.ts";
 import { Floating, useLayer } from "./floating.tsx";
 import { priceShort, shortName, tokens } from "./format.ts";
 import { ModelDetail } from "./ModelFacts.tsx";
-import { applyModel, savePresetModel, useModelSettings } from "./model-settings.ts";
-import { SaveToPreset } from "./SaveToPreset.tsx";
+import { savePresetModel, useModelSettings } from "./model-settings.ts";
+import { NewPresetPopover } from "./NewPresetPopover.tsx";
 
 /** Every value the catalog lists, text first, then by how many models list it. */
 function modalities(rows: readonly CatalogRow[], pick: (row: CatalogRow) => readonly string[]): string[] {
@@ -101,10 +101,10 @@ function FiltersPanel({ anchor, rows, state, options: { providers, makers, input
   );
 }
 
-function RowActions({ target, row, onSaved }: { target: BrowseTarget; row: CatalogRow; onSaved: (message: string) => void }) {
+function RowActions({ target, row }: { target: BrowseTarget; row: CatalogRow }) {
   const models = useModelSettings();
   const save = useRef<HTMLButtonElement>(null);
-  const [saving, setSaving] = useState<"pick" | "new" | null>(null);
+  const [naming, setNaming] = useState(false);
   const [error, setError] = useState("");
   if (!models) return null;
   const run = (work: Promise<unknown>, after: () => void) =>
@@ -112,37 +112,21 @@ function RowActions({ target, row, onSaved }: { target: BrowseTarget; row: Catal
   return (
     <div className="row end model-actions">
       {error ? <span className="small err-text grow">{error}</span> : null}
-      {target.kind !== "field" && !isChatModel(row) ? (
-        <span className="small dim" data-note="not-chat">Not a chat model: it can't be the chat model or a preset.</span>
-      ) : target.kind === "active" ? (
-        <>
-          <button type="button" className="btn sm" data-action="use-now" onClick={() => run(applyModel(models, row, row.ref), closeBrowse)}>Use now</button>
-          <button ref={save} type="button" className="btn sm" data-action="save-to-preset" onClick={() => setSaving("pick")}>Save to preset…</button>
-        </>
+      {!isChatModel(row) ? (
+        <span className="small dim" data-note="not-chat">Not a chat model: it can't be a preset.</span>
       ) : target.kind === "preset" ? (
         <button type="button" className="btn sm primary" data-action="use-for-preset" onClick={() => run(savePresetModel(models, target.slug, row, row.ref), closeBrowse)}>Use for {target.slug}</button>
-      ) : target.kind === "new-preset" ? (
-        <button ref={save} type="button" className="btn sm primary" data-action="make-preset" onClick={() => setSaving("new")}>Make preset…</button>
       ) : (
-        <button type="button" className="btn sm primary" data-action="use-for-field" onClick={() => { target.onPick(row.ref); closeBrowse(); }}>Use</button>
+        <button ref={save} type="button" className="btn sm primary" data-action="make-preset" onClick={() => setNaming(true)}>Make preset…</button>
       )}
-      {saving && save.current ? (
-        <SaveToPreset
-          anchor={save.current}
-          row={row}
-          modelRef={row.ref}
-          models={models}
-          startNew={saving === "new"}
-          onSaved={(message) => (target.kind === "new-preset" ? closeBrowse() : onSaved(message))}
-          onClose={() => setSaving(null)}
-        />
+      {naming && save.current ? (
+        <NewPresetPopover anchor={save.current} row={row} modelRef={row.ref} models={models} onCreated={closeBrowse} onClose={() => setNaming(false)} />
       ) : null}
     </div>
   );
 }
 
 function ModelRowView({ row, open, target, onToggle }: { row: CatalogRow; open: boolean; target: BrowseTarget; onToggle: () => void }) {
-  const [saved, setSaved] = useState("");
   const item = useRef<HTMLLIElement>(null);
   useEffect(() => {
     if (open) item.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -152,7 +136,7 @@ function ModelRowView({ row, open, target, onToggle }: { row: CatalogRow; open: 
       <button type="button" className="browse-summary" aria-expanded={open} onClick={onToggle}>
         <span className="browse-name">
           {shortName(row, row.ref)}
-          <span className="dim browse-author">{modelMaker(row)}{row.provider === modelMaker(row) ? "" : ` via ${row.provider}`}</span>
+          <span className="dim browse-author">{modelMaker(row)}{row.provider === modelMaker(row) ? "" : ` · ${row.provider}`}</span>
           {isChatModel(row) ? null : <span className="pill" title="Not a chat model">{row.outputModalities.join(", ")}</span>}
           {row.expiresAt ? <span className="browse-warn" title={`Retires ${row.expiresAt}`}><Icon name="warn" size={12} /></span> : null}
         </span>
@@ -162,8 +146,7 @@ function ModelRowView({ row, open, target, onToggle }: { row: CatalogRow; open: 
       {open ? (
         <div className="browse-body">
           <ModelDetail row={row} />
-          {saved ? <div className="small ok-text">{saved}</div> : null}
-          <RowActions target={target} row={row} onSaved={setSaved} />
+          <RowActions target={target} row={row} />
         </div>
       ) : null}
     </li>
@@ -229,7 +212,6 @@ function BrowseModelsModal({ target }: { target: BrowseTarget }) {
         </header>
         {target.kind === "preset" ? <div className="browse-banner">Choosing a model for preset <span className="mono">{target.slug}</span></div> : null}
         {target.kind === "new-preset" ? <div className="browse-banner">Choose a model for a new preset</div> : null}
-        {target.kind === "field" ? <div className="browse-banner">Choosing a model for {target.label}</div> : null}
         <div className="browse-toolbar">
           <input
             ref={search}

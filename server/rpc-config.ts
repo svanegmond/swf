@@ -18,7 +18,6 @@ export function settingsOperations(factory: Factory, harnessDir: () => HarnessLo
   return [
     operation({
       name: "harness_list",
-      access: "read",
       description: "List every installed extension: what it is for, where it comes from, whether it is on, its tools, and the harness_engineering/ modules that failed to load.",
       args: {},
       run: async () => {
@@ -31,7 +30,7 @@ export function settingsOperations(factory: Factory, harnessDir: () => HarnessLo
             title: info.title,
             description: info.description,
             source: fromDir ? `harness_engineering/${fromDir.file}` : "built in",
-            locked: extension.name === "factory" || extension.name === "team",
+            locked: extension.name === "factory",
             enabled: factory.effective.extensionOn(extension.name),
             tools: (extension.tools ?? []).map((tool) => tool.name),
           };
@@ -41,7 +40,6 @@ export function settingsOperations(factory: Factory, harnessDir: () => HarnessLo
     }),
     operation({
       name: "models_catalog",
-      access: "read",
       description:
         "Chat models with capabilities and prices. Prefer summary true or no arguments: compact facet histograms, no models array. Narrow with search, refs, or filters plus limit and offset. context_wrecker true is the uncapped matrix dump (avoid unless you truly need every row). refresh true waits for a fresh OpenRouter fetch.",
       args: {

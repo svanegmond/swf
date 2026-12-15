@@ -1,11 +1,13 @@
 /** What the store keeps in the browser between page loads: unread marks and the conversation shown. Every call tolerates missing or full storage; marks then last this page only. */
+import type { CardSeen } from "./collections/card-seen.ts";
 import type { ConversationId, EntryId } from "../../shared/branches.ts";
 
 const SEEN_KEY = "swf.lastSeen";
 const CONV_SEEN_KEY = "swf.convSeen";
+const CARD_SEEN_KEY = "swf.cardSeen";
 const ACTIVE_KEY = "swf.active";
 
-export type SeenMarks = {
+type SeenMarks = {
   lastSeen: Record<string, number>;
   convSeen: Record<ConversationId, EntryId>;
   /** True when no conversation mark was ever saved, so conversations met on first load count as seen. */
@@ -48,6 +50,22 @@ export function saveLastSeen(lastSeen: Record<string, number>): void {
 export function saveConvSeen(convSeen: Record<ConversationId, EntryId>): void {
   try {
     localStorage.setItem(CONV_SEEN_KEY, JSON.stringify(convSeen));
+  } catch {
+    // storage disabled or full: the in-memory mark still lasts this page
+  }
+}
+
+export function loadCardSeen(): CardSeen {
+  try {
+    return JSON.parse(localStorage.getItem(CARD_SEEN_KEY) ?? "{}");
+  } catch {
+    return {};
+  }
+}
+
+export function saveCardSeen(cardSeen: CardSeen): void {
+  try {
+    localStorage.setItem(CARD_SEEN_KEY, JSON.stringify(cardSeen));
   } catch {
     // storage disabled or full: the in-memory mark still lasts this page
   }

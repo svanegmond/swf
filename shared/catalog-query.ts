@@ -3,7 +3,7 @@ import { DEFAULT_CATALOG_FILTER, type CatalogFilterState, type CatalogRow, type 
 import type { ExpenseTier } from "./expense-tier.ts";
 
 /** Default page size when a filtered query omits limit. */
-export const AGENT_CATALOG_DEFAULT_LIMIT = 128;
+const AGENT_CATALOG_DEFAULT_LIMIT = 25;
 export const AGENT_CATALOG_MAX_LIMIT = 500;
 
 export type CatalogQueryInput = {
@@ -23,7 +23,7 @@ export type CatalogQueryInput = {
   refs?: readonly string[];
 };
 
-export type CatalogFacetIndex = {
+type CatalogFacetIndex = {
   total: number;
   chat: number;
   providers: { id: string; count: number }[];
@@ -35,7 +35,7 @@ export type CatalogFacetIndex = {
   reasoning: number;
 };
 
-export type CatalogQueryRows = {
+type CatalogQueryRows = {
   models: CatalogRow[];
   total: number;
   truncated: boolean;

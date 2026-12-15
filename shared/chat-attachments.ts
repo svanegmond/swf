@@ -1,8 +1,7 @@
 /** Chat image policy shared by the composer, submit resolver, and workspace upload. */
 
-export const MAX_CHAT_IMAGE_BYTES = 1_500_000;
-export const CHAT_IMAGE_POLICY = "png, jpeg, gif, or webp, at most 1.5 MB";
-export const CHAT_IMAGE_PATH = /^attachments\/[A-Za-z0-9_-]{8,64}\.(png|jpg|gif|webp)$/;
+export const CHAT_IMAGE_POLICY = "png, jpeg, gif, or webp";
+const CHAT_IMAGE_PATH = /^attachments\/[A-Za-z0-9_-]{8,64}\.(png|jpg|gif|webp)$/;
 
 export function assertChatAttachmentPath(path: string): void {
   if (!CHAT_IMAGE_PATH.test(path)) throw new Error("refused attachment path");

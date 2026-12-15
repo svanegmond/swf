@@ -14,9 +14,9 @@ const EXPOSE_PATTERN = `^(?!(?:${WRAPPERS.join("|")})$)${TOOL_NAME.source.slice(
 const EXPOSED_FITS = Array.from({ length: 33 }, (_, index) => ({ properties: { name: { maxLength: index + 1 }, expose: { items: { maxLength: 62 - index } } } }));
 
 /** Where a header value lives: a host environment variable, or a named credential in the factory's credentials file. */
-export type HeaderSource = { env: string } | { credential: string };
+type HeaderSource = { env: string } | { credential: string };
 
-export type McpServerRow = {
+type McpServerRow = {
   name: string;
   url: string;
   headers: Record<string, HeaderSource>;
@@ -144,6 +144,16 @@ export function toolDenied(row: Pick<McpServerRow, "deny">, tool: string): boole
   return row.deny.some((pattern) => glob(pattern).test(tool));
 }
 
+/** The save-time form of parseMcpServers: the message of the first problem in the stored settings, or undefined. */
+export function mcpSettingsProblem(value: unknown): string | undefined {
+  try {
+    parseMcpServers((value as { servers?: unknown } | null)?.servers);
+    return undefined;
+  } catch (error) {
+    return (error as Error).message;
+  }
+}
+
 /** Environment names declared by MCP header rows. Best-effort, so a bad row still strips a name it did parse. */
 export function mcpHeaderEnvNames(settings: unknown): string[] {
   if (!settings || typeof settings !== "object") return [];
@@ -180,9 +190,9 @@ export async function headerValues(headers: Record<string, HeaderSource>, env: N
   return out;
 }
 
-export type RemoteMcpContent = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
+type RemoteMcpContent = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 
-export type RemoteMcp = {
+type RemoteMcp = {
   /** From the initialize handshake of the current session: the server's own operating contract, if it sent one. */
   readonly instructions: string | undefined;
   /** serverInfo.description from the initialize handshake, if the server sent one. */
@@ -194,7 +204,7 @@ export type RemoteMcp = {
 
 const IMAGE_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 
-export function contentOf(result: CallToolResult): RemoteMcpContent[] {
+function contentOf(result: CallToolResult): RemoteMcpContent[] {
   const content: RemoteMcpContent[] = [];
   for (const part of result.content ?? []) {
     if (part.type === "text") content.push({ type: "text", text: part.text });

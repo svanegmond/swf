@@ -1,3 +1,4 @@
+import { modelMaker } from "../../../shared/catalog-filter.ts";
 import type { CatalogRow } from "../../../shared/catalog-types.ts";
 
 /** 1M, 200k, 8,192. */
@@ -50,4 +51,23 @@ export function monthYear(value: string | number | null): string {
 export function shortName(row: CatalogRow | undefined, ref: string): string {
   if (!row) return ref.slice(ref.lastIndexOf("/") + 1);
   return row.name.replace(/^[^:]{1,40}:\s+/, "");
+}
+
+/**
+ * Every catalog model's display label, by ref: its short name, plus " (<provider>)" when the provider is not
+ * the maker or the same name is served by more than one provider. The one label model names use everywhere.
+ */
+export function catalogLabels(rows: readonly CatalogRow[]): Map<string, string> {
+  const providersByName = new Map<string, Set<string>>();
+  for (const row of rows) {
+    const name = shortName(row, row.ref);
+    providersByName.set(name, (providersByName.get(name) ?? new Set()).add(row.provider));
+  }
+  return new Map(
+    rows.map((row) => {
+      const name = shortName(row, row.ref);
+      const showProvider = row.provider !== modelMaker(row) || providersByName.get(name)!.size > 1;
+      return [row.ref, showProvider ? `${name} (${row.provider})` : name];
+    }),
+  );
 }

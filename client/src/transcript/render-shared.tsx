@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Markdown } from "../markdown.tsx";
 import { stripAttachmentPathLines } from "../../../shared/chat-attachments.ts";
 import { BRANCH_SEND_KIND, type ChipGroup } from "../../../shared/branches.ts";
@@ -7,6 +7,9 @@ import { Icon } from "../ui.tsx";
 import { splitInvokedSkill } from "../skills.ts";
 import { BranchChips } from "./BranchChips.tsx";
 import { VisionThumb } from "./VisionThumb.tsx";
+import { Floating, MenuList } from "../model/floating.tsx";
+import { showCombo } from "../hotkeys.ts";
+import { canRewrite, editSendFor, type EditSend } from "./prompt-edit.ts";
 export type Block = {
   type: string;
   id?: string;
@@ -164,7 +167,11 @@ function userVisionThumbs(content: unknown) {
 }
 
 export function UserPrompt({ entry, editable, chipGroup }: { entry: EntryRecord; editable: boolean; chipGroup?: ChipGroup }) {
-  const activeId = useApp().activeId;
+  const app = useApp();
+  const activeId = app.activeId;
+  const rewritable = canRewrite(app.team, activeId);
+  const [menu, setMenu] = useState(false);
+  const sendGroup = useRef<HTMLDivElement>(null);
   const modelContent = entry.model?.[0]?.content;
   const original = userPromptText(modelContent);
   const invoked = splitInvokedSkill(original);
@@ -193,8 +200,8 @@ export function UserPrompt({ entry, editable, chipGroup }: { entry: EntryRecord;
           {editable && (
             <button
               className="btn ghost sm icon-btn prompt-edit"
-              title="Edit in a new branch. The source keeps going."
-              aria-label="Edit in a new branch"
+              title="Edit this prompt"
+              aria-label="Edit this prompt"
               onClick={() => {
                 setDraft(original);
                 setError("");
@@ -210,13 +217,15 @@ export function UserPrompt({ entry, editable, chipGroup }: { entry: EntryRecord;
     );
   }
 
-  const save = async () => {
+  const save = async (how: EditSend) => {
     const content = draft.trim();
     if (busy || content === "" || content === original) return;
     setBusy(true);
     setError("");
+    setMenu(false);
     try {
-      await store.branch({ kind: "edit", prompt: entry.id, conv: activeId, content });
+      if (how === "rewrite") await store.rewrite({ prompt: entry.id, content });
+      else await store.branch({ kind: "edit", prompt: entry.id, conv: activeId, content });
       setEditing(false);
     } catch (e) {
       setError((e as Error).message);
@@ -225,6 +234,7 @@ export function UserPrompt({ entry, editable, chipGroup }: { entry: EntryRecord;
     }
   };
 
+  const unchanged = busy || draft.trim() === "" || draft.trim() === original;
   return (
     <div className="msg user editing" data-entry={entry.id}>
       <div className="bubble edit-box">
@@ -238,9 +248,11 @@ export function UserPrompt({ entry, editable, chipGroup }: { entry: EntryRecord;
             if (event.key === "Escape") {
               event.preventDefault();
               setEditing(false);
-            } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+            } else {
+              const how = editSendFor(event, rewritable);
+              if (how === undefined) return;
               event.preventDefault();
-              void save();
+              void save(how);
             }
           }}
         />
@@ -249,9 +261,35 @@ export function UserPrompt({ entry, editable, chipGroup }: { entry: EntryRecord;
           <button className="btn sm ghost" disabled={busy} onClick={() => setEditing(false)}>
             Cancel
           </button>
-          <button className="btn sm primary" disabled={busy || draft.trim() === "" || draft.trim() === original} onClick={() => void save()}>
-            {busy ? "Branching…" : "Branch & send"}
-          </button>
+          <div ref={sendGroup} className="send-group">
+            <button className="btn sm primary" data-action={rewritable ? "edit-rewrite" : "edit-branch"} disabled={unchanged} onClick={() => void save(rewritable ? "rewrite" : "branch")}>
+              {busy ? "Sending…" : rewritable ? "Rewrite & send" : "Branch & send"}
+            </button>
+            {rewritable && (
+              <button
+                type="button"
+                className="btn sm primary send-caret"
+                data-action="edit-menu"
+                aria-haspopup="menu"
+                aria-expanded={menu}
+                aria-label="Send another way"
+                disabled={unchanged}
+                onClick={() => setMenu(!menu)}
+              >
+                <Icon name="down" size={12} />
+              </button>
+            )}
+          </div>
+          {menu && rewritable && (
+            <Floating anchor={sendGroup.current} placement="below-end" onClose={() => setMenu(false)} className="chip-menu" label="Send as">
+              <MenuList label="Send as">
+                <button type="button" role="menuitem" className="menu-item" data-send-as="branch" title="Edit in a new branch; this conversation keeps going" onClick={() => void save("branch")}>
+                  <span className="grow">Branch & send</span>
+                  <span className="dim small send-chord">{showCombo("Shift+Cmd+Enter").join(" ")}</span>
+                </button>
+              </MenuList>
+            </Floating>
+          )}
         </div>
       </div>
       {chips}

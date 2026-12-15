@@ -8,7 +8,7 @@ export const CATALOG_TTL_MS = 6 * 60 * 60 * 1000;
 /** What the disk cache holds: the raw GET /models body as fetched, and when. */
 type CacheFile = { fetchedAt: string; body: unknown };
 
-export type CatalogSnapshot = {
+type CatalogSnapshot = {
   readonly wire: readonly OpenRouterWireModel[];
   readonly index: ReadonlyMap<string, CatalogRow>;
   /** ISO time of the fetch the wire came from; null before the first one. */
@@ -18,7 +18,7 @@ export type CatalogSnapshot = {
   readonly error: string | null;
 };
 
-export type OpenRouterCatalogOptions = {
+type OpenRouterCatalogOptions = {
   /** Fetches GET /models and returns the raw JSON body. */
   fetchBody: () => Promise<unknown>;
   /** Parses a raw body into wire entries; throws on a body with the wrong shape. */

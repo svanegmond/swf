@@ -1,7 +1,7 @@
 /** Pure block parser for the small markdown renderer; no DOM, so tests can import it. */
-export type ListItem = { text: string; checked?: boolean };
+type ListItem = { text: string; checked?: boolean };
 
-export type Block =
+type Block =
   | { kind: "code"; lang: string; text: string }
   | { kind: "heading"; level: number; text: string }
   | { kind: "list"; ordered: boolean; items: ListItem[] }
@@ -13,7 +13,7 @@ export type Block =
 const LIST_ITEM = /^\s*(?:[-*+]|\d+\.)\s+(?:\[([ xX])\]\s+)?(.*)$/;
 
 export function parseBlocks(source: string): Block[] {
-  const lines = source.replace(/\r\n/g, "\n").split("\n");
+  const lines = source.replace(/\r\n?|[\u2028\u2029]/g, "\n").split("\n");
   const blocks: Block[] = [];
   let i = 0;
   while (i < lines.length) {
@@ -76,8 +76,8 @@ export function workspaceFileUrl(rel: string): string | undefined {
   return path === undefined ? undefined : `/w/${path}`;
 }
 
-/** Markdown image href resolved against the open page. Remote http(s) URLs pass through. */
-export function markdownImageUrl(href: string, pagePath: string | undefined): string | undefined {
+/** Markdown image href resolved against the open page, or the workspace root outside a page (chat). Remote http(s) URLs pass through. */
+function markdownImageUrl(href: string, pagePath: string | undefined): string | undefined {
   const raw = href.trim().split(/[?#]/)[0] ?? "";
   if (raw === "") return undefined;
   if (SCHEME.test(raw)) return /^https?:\/\//i.test(raw) ? raw : undefined;
@@ -89,8 +89,8 @@ export function markdownImageUrl(href: string, pagePath: string | undefined): st
       return undefined;
     }
   }
-  if (raw.startsWith("/") || pagePath === undefined) return undefined;
-  const dir = pagePath.split("/").slice(0, -1).filter((part) => part !== "");
+  if (raw.startsWith("/")) return undefined;
+  const dir = (pagePath ?? "").split("/").slice(0, -1).filter((part) => part !== "");
   return workspaceFileUrl([...dir, ...raw.replace(/\\/g, "/").split("/")].join("/"));
 }
 

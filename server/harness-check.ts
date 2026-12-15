@@ -5,7 +5,7 @@ import { dryLoadTarget } from "./harness-check-host.ts";
 const [dir, workspace, builtInOperations, builtInExtensions] = process.argv.slice(2);
 if (builtInExtensions === undefined) {
   console.error(
-    "usage: harness-check.ts <harness_engineering dir> <workspace> <the running factory's built-in operation names, comma-separated> <its built-in extensions as JSON [{ name, tools: [{ name }] }]>",
+    "usage: harness-check.ts <harness_engineering dir> <workspace> <the running factory's built-in operations, comma-separated, each name, with a ! when destructive> <its built-in extensions as JSON [{ name, tools: [{ name }] }]>",
   );
   process.exit(2);
 }

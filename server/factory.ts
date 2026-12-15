@@ -15,15 +15,16 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { ConfigStore } from "./config.ts";
 import { FileCredentialStore, resolveCredentialsPath } from "./credential-store.ts";
-import { createFactoryModels, defaultActiveRef, EGRESS_GRANT_REFRESH_MS, requireConfiguredProviders, scheduleCatalogRefresh, scheduleEgressGrantRefresh } from "./models.ts";
+import { createFactoryModels, defaultPresetRef, EGRESS_GRANT_REFRESH_MS, requireConfiguredProviders, scheduleCatalogRefresh, scheduleEgressGrantRefresh } from "./models.ts";
 import { CODE_ROOT, type Paths } from "./paths.ts";
 import type { OpenRouterCatalog } from "./openrouter-catalog.ts";
 import { parseProjectEnvAllow } from "./project-env-allow.ts";
-import { ProjectExecutionEnv } from "./project-env.ts";
+import { ProjectExecutionEnv, workspaceGitSshDefaults } from "./project-env.ts";
 import { Rooms } from "./rooms.ts";
 import { mcpHeaderEnvNames } from "./remote-mcp.ts";
 import { EffectiveSettings } from "./effective-settings.ts";
 import { SettingsWatcher } from "./settings-watcher.ts";
+import { TeamAgents } from "./team.ts";
 import type { TelemetryContext } from "@earendil-works/pi-telemetry";
 import { createHarnessTelemetry } from "./telemetry.ts";
 import { compactionSettings, createCompactionOverrideState, type CompactionOverrideState } from "./compaction-fit.ts";
@@ -32,7 +33,7 @@ import { readRevision } from "./revision.ts";
 
 export const context = BACKGROUND_CONTEXT;
 
-export type FactoryOptions = {
+type FactoryOptions = {
   paths: Paths;
   /** Default: SQLite at paths.dbFile. */
   storage?: Storage;
@@ -43,7 +44,10 @@ export type FactoryOptions = {
 export type Factory = {
   paths: Paths;
   harness: Harness;
-  root: Conversation;
+  /** Lead's current mainline conversation (`TeamAgents.lead`); a getter, because a rewrite swaps it (`adoptLead`). */
+  readonly root: Conversation;
+  /** Point `root` at the conversation `TeamAgents.lead` now names. */
+  adoptLead(conversation: Conversation): void;
   store: ConfigStore;
   effective: EffectiveSettings;
   registry: Registry;
@@ -54,8 +58,6 @@ export type Factory = {
   /** The OpenRouter model catalog, when OpenRouter is configured. */
   catalog: OpenRouterCatalog | undefined;
   providers: readonly EnabledProvider[];
-  /** Host-only extra names for project shells; from `SWF_PROJECT_ENV_ALLOW` at boot. */
-  projectEnvAllow: readonly string[];
   bootedAt: number;
   /** Source revision at boot (`REVISION` file or git HEAD), or null when neither is available. */
   revision: string | null;
@@ -83,6 +85,7 @@ export async function openFactory(
 ): Promise<Factory> {
   const { paths } = options;
   const projectEnvAllow = parseProjectEnvAllow(process.env);
+  const projectEnvDefaults = workspaceGitSshDefaults(paths.workspace);
   mkdirSync(paths.pagesDir, { recursive: true });
   const store = new ConfigStore(paths.swfDir);
 
@@ -100,12 +103,12 @@ export async function openFactory(
     providers = created.enabled;
     requireConfiguredProviders(providers);
   }
-  store.start(defaultActiveRef(providers));
+  store.start(defaultPresetRef(providers));
 
   mkdirSync(dirname(paths.dbFile), { recursive: true });
   const storage = options.storage ?? (await openNodeSqliteStorage(paths.dbFile));
   const registry = createRegistry();
-  const effective = new EffectiveSettings(store, providers);
+  const effective = new EffectiveSettings(store);
   const rooms = new Rooms(effective);
   const compactionOverrides = createCompactionOverrideState();
 
@@ -145,6 +148,7 @@ export async function openFactory(
           cwd: cwd ?? paths.workspace,
           strip: () => mcpHeaderEnvNames(effective.settings),
           passThrough: () => projectEnvAllow,
+          defaults: projectEnvDefaults,
         }),
       onReport: (report: Report) => {
         console.error(`[durable] ${report.kind}: ${(report.error as Error | undefined)?.message ?? ""}`);
@@ -160,14 +164,26 @@ export async function openFactory(
     },
     context,
   );
-  const root = await harness.root(context);
+  const reserved = await harness.root(context);
+  const leadId = await harness.commit(async (tx) => {
+    const seats = await tx.doc(TeamAgents);
+    seats.lead ??= reserved.id;
+    return seats.lead;
+  }, context);
+  let lead = leadId === reserved.id ? reserved : await harness.conversation(leadId, context);
+  if (lead === undefined) throw new Error(`lead's conversation ${leadId} is missing`);
   rooms.bindAbortSubmission((id, ctx, conv) => harness.abortSubmission(id, ctx, conv));
-  const watcher = new SettingsWatcher(effective, root, harness, registry, rooms, context);
+  const watcher = new SettingsWatcher(effective, harness, registry, rooms, context);
 
   const factory: Factory = {
     paths,
     harness,
-    root,
+    get root() {
+      return lead!;
+    },
+    adoptLead(conversation) {
+      lead = conversation;
+    },
     store,
     effective,
     registry,
@@ -179,7 +195,6 @@ export async function openFactory(
       return catalogCell.current;
     },
     providers,
-    projectEnvAllow,
     bootedAt: Date.now(),
     revision,
     recentReports,

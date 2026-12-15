@@ -1,7 +1,7 @@
 import { useTopic } from "../../store.ts";
 import { AGENT_SURFACE_TOPIC, parseAgentSurfacePush, type AgentSurfacePush } from "../../../../shared/protocol.ts";
 
-export type AgentSurfaceModel =
+type AgentSurfaceModel =
   | { readonly status: "empty" }
   | { readonly status: "invalid" }
   | { readonly status: "ready"; readonly push: AgentSurfacePush };

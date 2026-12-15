@@ -1,5 +1,13 @@
 # Release notes
 
+## 2.1.0
+
+- Refresh from current source. An existing 2.0.0 install should replace the tree and run `npm ci`.
+- Andon and collections are in this tree when the source includes them. They are off until you configure them.
+- The egress router is still a separate project. This repo does not bundle it.
+- HTTP 407 from the router is still a bad `SWF_EGRESS_KEY`. Startup stops.
+- The Cursor model transport is still gone.
+
 ## 2.0.0
 
 - Remove the Cursor model transport.

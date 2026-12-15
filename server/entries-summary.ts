@@ -1,15 +1,16 @@
 import type { Message } from "@earendil-works/pi-ai";
 import type { Cursor, EntryId, EntryRecord, Page } from "@earendil-works/pi-durable";
+import { POST_ENTRY, type PostData } from "../shared/team.ts";
 
 const PREVIEW_MAX = 160;
 const ARGS_MAX = 80;
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 200;
 /** Bound on how many raw entries a filtered scan may walk before yielding a continuation cursor. */
-export const MAX_SCAN = 2000;
+const MAX_SCAN = 2000;
 const PAGE = 200;
 
-export type EntrySummary = {
+type EntrySummary = {
   id: number;
   at?: number;
   kind: string;
@@ -25,7 +26,7 @@ export type EntrySummary = {
   taskId?: number;
 };
 
-export type EntriesSummaryArgs = {
+type EntriesSummaryArgs = {
   conv?: number | "root";
   kinds?: string[];
   toolName?: string;
@@ -40,7 +41,7 @@ export type EntriesSummaryArgs = {
 
 type BoundQuery = { minEntryId?: EntryId; maxEntryId?: EntryId; order: "ascending" | "descending" };
 
-export type SummarizeEntriesOptions = {
+type SummarizeEntriesOptions = {
   /** Override the filtered-scan bound (tests). Default {@link MAX_SCAN}. */
   maxScan?: number;
 };
@@ -54,37 +55,53 @@ function clip(text: string, max = PREVIEW_MAX): string {
   return flat.length > max ? `${flat.slice(0, max)}…` : flat;
 }
 
-/** Compact argument snippet for a toolCall so preview/search see what was invoked. */
-function formatToolCallArgs(args: unknown): string {
+/** Argument snippet for a toolCall so preview/search see what was invoked; `max` undefined keeps it whole. */
+function formatToolCallArgs(args: unknown, max: number | undefined): string {
   if (args === undefined || args === null) return "";
-  if (typeof args === "string") return clip(args, ARGS_MAX);
-  if (isRecord(args) && typeof args.command === "string") return clip(args.command, ARGS_MAX);
+  const text = typeof args === "string" ? args : isRecord(args) && typeof args.command === "string" ? args.command : json(args);
+  return max === undefined ? text : clip(text, max);
+}
+
+function json(value: unknown): string {
   try {
-    return clip(JSON.stringify(args), ARGS_MAX);
+    return JSON.stringify(value) ?? "";
   } catch {
     return "";
   }
 }
 
-function formatToolCall(part: Record<string, unknown>): string {
+function formatToolCall(part: Record<string, unknown>, argsMax: number | undefined): string {
   if (typeof part.name !== "string") return "";
-  const args = formatToolCallArgs(part.arguments);
+  const args = formatToolCallArgs(part.arguments, argsMax);
   return args.length > 0 ? `tool:${part.name}(${args})` : `tool:${part.name}`;
 }
 
-function textParts(content: unknown): string {
+function textParts(content: unknown, argsMax: number | undefined): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
   return content
     .map((part) => {
       if (!isRecord(part)) return "";
       if (part.type === "text" && typeof part.text === "string") return part.text;
-      if (part.type === "toolCall") return formatToolCall(part);
+      if (part.type === "toolCall") return formatToolCall(part, argsMax);
       if (part.type === "thinking" && typeof part.thinking === "string") return part.thinking;
       return "";
     })
     .filter((part) => part.length > 0)
     .join(" ");
+}
+
+function isPost(data: unknown): data is PostData {
+  return isRecord(data) && typeof data.id === "string" && typeof data.author === "string" && typeof data.text === "string";
+}
+
+/** An entry's text: a message's parts, a room post as `p71 review: text`, other data as JSON. `argsMax` clips tool-call arguments. */
+function entryText(entry: EntryRecord, argsMax: number | undefined): string {
+  const message = entry.model?.[0] as Message | undefined;
+  if (message) return textParts(message.content, argsMax);
+  if (entry.kind === POST_ENTRY && isPost(entry.data)) return `${entry.data.id} ${entry.data.author}: ${entry.data.text}`;
+  if (entry.data === undefined) return "";
+  return typeof entry.data === "string" ? entry.data : json(entry.data);
 }
 
 function toolCallNames(content: unknown): string[] {
@@ -97,7 +114,7 @@ function toolCallNames(content: unknown): string[] {
 }
 
 /** Compact one-line row for one transcript entry. Full detail stays on `entries_list`. */
-export function summarizeEntry(entry: EntryRecord): EntrySummary {
+function summarizeEntry(entry: EntryRecord): EntrySummary {
   const message = entry.model?.[0] as Message | undefined;
   const bytes = Buffer.byteLength(JSON.stringify({ model: entry.model, data: entry.data }));
   const row: EntrySummary = {
@@ -115,29 +132,24 @@ export function summarizeEntry(entry: EntryRecord): EntrySummary {
     if (message.role === "toolResult") {
       row.toolName = message.toolName;
       if (message.isError) row.isError = true;
-      row.preview = clip(textParts(message.content));
       const details = message.details;
       if (isRecord(details) && typeof details.conversationId === "number") {
         row.childConvId = details.conversationId;
       }
     } else if (message.role === "assistant") {
-      row.preview = clip(textParts(message.content));
       const names = toolCallNames(message.content);
       if (names.length > 0) {
         row.toolName = names[0];
         row.toolNames = names;
       }
-    } else {
-      row.preview = clip(textParts(message.content));
     }
-  } else if (entry.data !== undefined) {
-    row.preview = clip(typeof entry.data === "string" ? entry.data : JSON.stringify(entry.data));
   }
-
+  row.preview = clip(entryText(entry, ARGS_MAX));
   return row;
 }
 
-function matches(row: EntrySummary, args: EntriesSummaryArgs): boolean {
+/** Filters `row`; `search` runs on the entry's whole text, tool-call arguments included, not on the clipped preview. */
+function matches(entry: EntryRecord, row: EntrySummary, args: EntriesSummaryArgs): boolean {
   if (args.kinds && args.kinds.length > 0 && !args.kinds.includes(row.kind)) return false;
   if (args.toolName !== undefined) {
     const names = row.toolNames ?? (row.toolName !== undefined ? [row.toolName] : []);
@@ -146,7 +158,7 @@ function matches(row: EntrySummary, args: EntriesSummaryArgs): boolean {
   if (args.errorsOnly && row.isError !== true) return false;
   if (args.search) {
     const needle = args.search.toLowerCase();
-    const hay = [row.kind, row.role, row.toolName, ...(row.toolNames ?? []), row.preview, row.isError ? "error" : ""]
+    const hay = [row.kind, row.role, row.toolName, ...(row.toolNames ?? []), entryText(entry, undefined), row.isError ? "error" : ""]
       .filter((part): part is string => typeof part === "string" && part.length > 0)
       .join("\n")
       .toLowerCase();
@@ -229,7 +241,7 @@ export async function summarizeEntries(
       scanned += 1;
       lastScannedId = entry.id as number;
       const row = summarizeEntry(entry);
-      if (!matches(row, args)) continue;
+      if (!matches(entry, row, args)) continue;
       items.push(row);
       if (items.length >= limit) {
         return { items, ...(await continuation(load, row.id, query)) };

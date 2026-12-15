@@ -1,61 +1,46 @@
-import { useRef, type ReactNode } from "react";
-import { uploadFiles, workspaceParentPath } from "./files.ts";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { collectionCrumb, itemUpdatedAt, useCollectionsFeed } from "./collections/use-feed.ts";
+import { workspaceParentPath } from "./files.ts";
+import { contextLines } from "./context-facts.ts";
+import { Floating, MenuList } from "./model/floating.tsx";
 import { comboFor, showCombo } from "./hotkeys.ts";
-import { useFocusTitle } from "./focus/resolve-focus.tsx";
-import { CastStrip } from "./focus/CastStrip.tsx";
+import { changedWhileOpen, selectionChangedAt, selectionCrumb, selectionKey } from "./viewer/model.ts";
+import { getView } from "./viewer/view-registry.ts";
 import { useNarrow } from "./layout.ts";
-import { useSidebar } from "./navigator/use-sidebar.ts";
-import { hasUnreadInScope } from "./navigator/unread.ts";
-import { useRun } from "./run-state.ts";
+import { conversationRun, useRun } from "./run-state.ts";
 import { onAgentRootFocus, useBranchTree, useOwningRoot } from "./conversation-nav.ts";
 import { store, useApp, useConfig } from "./store.ts";
+import { seatStatus } from "../../shared/board-status.ts";
 import { useTeam } from "./team.ts";
-import { TeamChip } from "./TeamPicker.tsx";
-import { Icon } from "./ui.tsx";
+import { useTeamState } from "./rooms.ts";
+import { ago, FactoryMark, Icon } from "./ui.tsx";
 import { uiState, useUi } from "./uistate.ts";
-import { useUsage } from "./usage.ts";
+import { NavPills } from "./nav-pills.tsx";
+import { AgentPill, PanelToggles, SpendToday, StatePill } from "./status-bar.tsx";
+import { useSpendToday, useUsage } from "./usage.ts";
 import type { UiConfig } from "../../shared/config-types.ts";
 import type { BarLane, BarPieceId } from "../../shared/ui-ids.ts";
 
 export type BarName = BarLane;
 
 export const DEFAULT_BARS: Record<BarName, BarPieceId[]> = {
-  global: ["team", "title", "nav", "agent-status", "cast", "spacer", "panels", "settings"],
-  pages: ["pages-heading", "spacer", "mark-read", "new-folder", "new-page", "upload"],
-  center: ["page-title", "spacer", "unselect", "edit", "delete"],
-  agent: ["agent-roots-toggle", "new-session", "agent-heading", "context", "compact-or-stop"],
+  global: ["title", "nav", "agent-pill", "state-pill", "spacer", "spend-today", "panels", "settings"],
+  center: ["crumb", "spacer", "changed", "edit", "delete", "close"],
+  agent: ["agent-heading", "context"],
 };
 
 /** Every piece that can sit in a bar: its label in the editor and its renderer. */
 export const PIECES: Record<BarPieceId, { label: string; render: (ctx: PieceContext) => ReactNode }> = {
-  team: { label: "Agent chip", render: () => <TeamChip /> },
-  title: { label: "Title", render: ({ ui }) => (<span className="bar-title" data-nav-title><span className="logo" />{ui?.title ?? "Tiny Software Factory"}</span>) },
+  title: { label: "Title", render: ({ ui }) => (<span className="bar-title" data-nav-title><FactoryMark />{ui?.title ?? "Tiny Software Factory"}</span>) },
   nav: {
     label: "Page shortcuts",
-    render: ({ ui }) => (
-      <>
-        {(ui?.nav ?? []).map((item: { label: string; page: string }) => (
-          <button key={`${item.label}:${item.page}`} className="btn ghost" data-nav={item.label} onClick={() => store.select({ kind: "file", path: item.page })}>
-            {item.label}
-          </button>
-        ))}
-      </>
-    ),
+    render: ({ ui }) => <NavPills ui={ui} />,
   },
-  "agent-status": { label: "Agent status", render: () => <AgentStatus /> },
-  cast: { label: "Views", render: () => <CastStrip /> },
+  "agent-pill": { label: "Agent pill", render: () => <AgentPill /> },
+  "state-pill": { label: "State pill", render: () => <StatePill /> },
+  "spend-today": { label: "Spend today", render: () => <SpendToday /> },
   spacer: { label: "Spacer", render: () => <span className="spacer" /> },
-  cost: { label: "Cost", render: () => <CostChip /> },
-  panels: {
-    label: "Panel toggles",
-    render: ({ hotkeys }) => (
-      <span className="row" style={{ gap: 2 }}>
-        {(["lists", "focus", "agent"] as const).map((name) => (
-          <PanelToggle key={name} name={name} hotkeys={hotkeys} />
-        ))}
-      </span>
-    ),
-  },
+  panels: { label: "Panel toggles", render: ({ hotkeys }) => <PanelToggles hotkeys={hotkeys} /> },
   settings: {
     label: "Settings",
     render: ({ hotkeys }) => (
@@ -70,27 +55,18 @@ export const PIECES: Record<BarPieceId, { label: string; render: (ctx: PieceCont
       </button>
     ),
   },
-  context: { label: "Context", render: () => <MiniContext /> },
-  "pages-heading": { label: "Sidebar heading", render: () => <SidebarHeading /> },
-  "mark-read": { label: "Mark all read", render: () => <MarkReadButton /> },
-  "new-page": { label: "New page", render: () => <NewPageButton /> },
-  "new-folder": { label: "New folder", render: () => <NewPageButton folder /> },
-  upload: { label: "Upload", render: () => <UploadButton /> },
-  unselect: { label: "Unselect page", render: () => <UnselectButton /> },
-  "page-title": { label: "Page title", render: () => <PageTitle /> },
+  context: { label: "Context", render: ({ hotkeys }) => <MiniContext hotkeys={hotkeys} /> },
+  crumb: { label: "Breadcrumb", render: () => <Crumb /> },
+  changed: { label: "Changed time", render: () => <ChangedAt /> },
+  close: { label: "Close", render: () => <CloseButton /> },
   edit: { label: "Edit page", render: () => <EditButton /> },
   delete: { label: "Delete page", render: () => <DeleteButton /> },
   "agent-heading": { label: "Agent heading", render: () => <AgentHeading /> },
-  "agent-roots-toggle": { label: "Root quick nav", render: () => <AgentRootsToggle /> },
-  "new-session": { label: "New session", render: ({ hotkeys }) => <NewSessionButton hotkeys={hotkeys} /> },
-  compact: { label: "Compact context", render: ({ hotkeys }) => <CompactButton hotkeys={hotkeys} /> },
-  stop: { label: "Stop", render: () => <StopButton /> },
-  "compact-or-stop": { label: "Compact or stop", render: ({ hotkeys }) => <CompactOrStop hotkeys={hotkeys} /> },
 };
 
-export type PieceContext = { ui: UiConfig | undefined; hotkeys: Partial<Record<string, string>> | undefined };
+type PieceContext = { ui: UiConfig | undefined; hotkeys: Partial<Record<string, string>> | undefined };
 
-export function useBars(): Record<BarName, BarPieceId[]> {
+function useBars(): Record<BarName, BarPieceId[]> {
   const ui = useConfig("ui");
   return { ...DEFAULT_BARS, ...(ui?.bars ?? {}) };
 }
@@ -108,17 +84,24 @@ export function Bar({ name, className }: { name: BarName; className?: string }) 
   );
 }
 
+/** The Talk header: who you are looking at, its state and what it is doing, and what it has spent today. */
 function AgentHeading() {
   const app = useApp();
   const tree = useBranchTree();
   const owning = useOwningRoot(app.activeId);
   const { agents, selected } = useTeam();
+  const { status } = useTeamState();
   const activeId = app.activeId || app.rootId;
+  const run = conversationRun(app, activeId);
+  const spend = useSpendToday(activeId);
+  const today = spend === undefined ? null : <span className="agent-heading-spend dim" data-spend-today>${spend.toFixed(2)} today</span>;
   if (tree && owning && onAgentRootFocus(activeId, app.rootId, owning)) {
     const branch = activeId !== owning.conversationId;
     return (
-      <span className="bar-label" data-agent-heading="agent-root" title="Subagent conversation root">
-        {branch ? `${owning.label} · branch` : owning.label}
+      <span className="agent-heading" data-agent-heading="agent-root" title="Helper conversation">
+        <strong>{branch ? `${owning.label} · branch` : owning.label}</strong>
+        <span className="agent-heading-line dim" data-live-line>{seatStatus(run, 0).line}</span>
+        {today}
       </span>
     );
   }
@@ -126,162 +109,112 @@ function AgentHeading() {
   const name = agents.length > 1 ? selected.name : "Factory";
   if (activeId !== home) {
     return (
-      <button type="button" className="bar-label btn sm ghost" data-action="focus-root" onClick={() => store.setActive(home)} title={`Talk to ${name}`}>
-        {name}
-      </button>
+      <span className="agent-heading" data-agent-heading="branch">
+        <button type="button" className="btn sm ghost" data-action="focus-root" onClick={() => store.setActive(home)} title={`Back to ${name}`}>
+          {name}
+        </button>
+        <span className="dim">· branch</span>
+        <span className="agent-heading-line dim" data-live-line>{seatStatus(run, 0).line}</span>
+        {today}
+      </span>
     );
   }
-  return <span className="bar-label" data-agent-heading={selected.handle}>{agents.length > 1 ? `${selected.name} · Agent` : "Agent"}</span>;
-}
-
-function AgentStatus() {
-  const app = useApp();
-  const { state } = useRun();
-  const { cost } = useUsage();
-  const tone = state === "idle" ? undefined : state === "offline" || state === "stopped" ? "danger" : "accent";
-  const label = state === "offline" ? (app.everConnected ? "reconnecting…" : "connecting…") : state;
   return (
-    <button
-      className="chip"
-      data-tone={tone}
-      data-status={state === "working" || state === "retrying" || state === "compacting" ? "busy" : state}
-      title="Open Pulse"
-      onClick={() => store.select({ kind: "view", id: "pulse" })}
-    >
-      <span className="dot-live" />
-      {cost === undefined ? label : `${label} · $${cost.toFixed(cost < 1 ? 3 : 2)}`}
-    </button>
+    <span className="agent-heading" data-agent-heading={selected.handle}>
+      <strong style={{ color: agents.length > 1 ? selected.accent : undefined }}>{name}</strong>
+      <span className="agent-heading-line dim" data-live-line>{seatStatus(run, 0, status[selected.handle]).line}</span>
+      {today}
+    </span>
   );
 }
 
-function SidebarHeading() {
-  const { views, view } = useSidebar();
-  if (views.length < 2) return <span className="bar-label">{view.label}</span>;
-  return (
-    <select className="bar-label bar-select" data-field="sidebar-mode" aria-label="Sidebar" value={view.id} onChange={(event) => uiState.setSidebarMode(event.target.value)}>
-      {views.map(({ id, label }) => (
-        <option key={id} value={id}>
-          {label}
-        </option>
-      ))}
-    </select>
-  );
-}
-
-function CostChip() {
-  const { cost } = useUsage();
-  if (cost === undefined) return null;
-  return (
-    <button className="chip" data-field="cost-chip" onClick={() => store.select({ kind: "view", id: "pulse" })} title="Session cost on Pulse">
-      ${cost.toFixed(cost < 1 ? 3 : 2)}
-    </button>
-  );
-}
-
-function MiniContext() {
+/** The context gauge. Its menu holds compaction: Compact now, the numbers and thresholds, and the Context settings. */
+function MiniContext({ hotkeys }: { hotkeys: Partial<Record<string, string>> | undefined }) {
   const { context } = useUsage();
+  const { conversationId, compacting } = useRun();
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
   if (!context) return null;
   const percent = context.percent ?? 0;
-  return (
-    <button className="mini-context" onClick={() => uiState.openSettings("context")} title={`${context.tokens.toLocaleString()} tokens in context`}>
-      <span className="track">
-        <span className="fill" style={{ width: `${Math.min(100, percent)}%` }} />
-      </span>
-      {percent}%
-    </button>
-  );
-}
-
-function PanelToggle({ name, hotkeys }: { name: "lists" | "focus" | "agent"; hotkeys: Partial<Record<string, string>> | undefined }) {
-  const ui = useUi();
-  const narrow = useNarrow();
-  const id = name === "lists" ? "panel-list" : name === "focus" ? "panel-page" : "panel-agent";
-  const label = name === "lists" ? "Files" : name === "focus" ? "File" : "Agent";
-  const active = narrow ? ui.narrowPanel === name : !ui.hidden[name];
-  return (
-    <button
-      className={`btn ghost sm${active ? " active" : ""}`}
-      data-panel-toggle={name}
-      onClick={() => (narrow ? uiState.setNarrowPanel(name) : uiState.togglePanel(name))}
-      title={`${narrow ? (active ? "Showing" : "Show") : active ? "Hide" : "Show"} ${label} (${comboFor(id, hotkeys)})`}
-    >
-      {label}
-    </button>
-  );
-}
-
-function MarkReadButton() {
-  const app = useApp();
-  const { scope } = useSidebar().view;
-  if (!scope) return null;
-  if (!hasUnreadInScope(app.lastSeen, app.fileMtimes, app.entries, scope, app.selection)) return null;
-  return (
-    <button className="btn sm icon-btn" data-action="mark-all-read" title="Mark all as read" aria-label="Mark all as read" onClick={() => store.markAllSeen(scope)}>
-      <Icon name="check" />
-    </button>
-  );
-}
-
-function NewPageButton({ folder }: { folder?: boolean }) {
-  const ui = useUi();
-  if (!useSidebar().view.scope) return null;
-  const mode = folder ? "folder" : "page";
-  const active = ui.newPageOpen && ui.newPageMode === mode;
-  const label = folder ? "New folder" : "New page";
-  return (
-    <button
-      className={`btn sm icon-btn${active ? " active" : ""}`}
-      data-action={folder ? "new-folder" : "new-page"}
-      title={label}
-      aria-label={label}
-      onClick={() => uiState.set({ newPageOpen: !active, newPageMode: mode })}
-    >
-      <Icon name={folder ? "folder" : "plus"} />
-    </button>
-  );
-}
-
-function UploadButton() {
-  const input = useRef<HTMLInputElement>(null);
-  const { scope } = useSidebar().view;
-  if (!scope) return null;
+  const close = () => setOpen(false);
+  const combo = showCombo(comboFor("agent-compact", hotkeys)).join("");
   return (
     <>
-      <button className="btn sm icon-btn" data-action="upload" title="Upload" aria-label="Upload" onClick={() => input.current?.click()}>
-        <Icon name="upload" />
+      <button
+        ref={anchor}
+        type="button"
+        className="mini-context"
+        data-action="context"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        title={`${context.tokens.toLocaleString()} tokens in context`}
+      >
+        <span className="track">
+          <span className="fill" style={{ width: `${Math.min(100, percent)}%` }} />
+        </span>
+        {compacting ? "Compacting…" : `${percent}%`}
       </button>
-      <input
-        ref={input}
-        type="file"
-        multiple
-        data-field="upload"
-        style={{ display: "none" }}
-        onChange={(event) => {
-          const files = event.target.files ? [...event.target.files] : [];
-          event.target.value = "";
-          void uploadFiles(files, scope === "files" ? "" : scope);
-        }}
-      />
+      {open && (
+        <Floating anchor={anchor.current} placement="below-end" onClose={close} className="chip-menu" label="Context">
+          <MenuList label="Context">
+            <button type="button" role="menuitem" className="menu-item" data-action="compact" disabled={compacting} onClick={() => { close(); void store.compact(conversationId); }}>
+              <span className="grow">{compacting ? "Compacting…" : "Compact now"}</span>
+              <span className="dim small">{combo}</span>
+            </button>
+            <div className="menu-sep" />
+            <div className="menu-row dim small" data-context-lines>
+              <span className="grow">{contextLines(context).map((line) => <div key={line}>{line}</div>)}</span>
+            </div>
+            <div className="menu-sep" />
+            <button type="button" role="menuitem" className="menu-item" data-action="context-settings" onClick={() => { close(); uiState.openSettings("context"); }}>
+              Context settings…
+            </button>
+          </MenuList>
+        </Floating>
+      )}
     </>
   );
 }
 
-function UnselectButton() {
+/** Where the Detail is: the file's path, the diff's path or the view's title. */
+function Crumb() {
+  const app = useApp();
+  const feed = useCollectionsFeed();
+  if (app.selection.kind === "none") return null;
+  return <span className="crumbs" data-crumb>{selectionCrumb(app.selection, (id) => getView(id)?.title, (id, item) => collectionCrumb(feed, id, item))}</span>;
+}
+
+/** The Detail's close "✕": show nothing. */
+function CloseButton() {
   const app = useApp();
   if (app.selection.kind === "none") return null;
   return (
-    <button className="btn ghost sm icon-btn" data-action="unselect" title="Unselect" aria-label="Unselect" onClick={() => store.select({ kind: "none" })}>
-      <Icon name="close" size={12} />
+    <button className="btn sm ghost icon-btn" data-action="close-detail" title="Close" aria-label="Close" onClick={() => store.close()}>
+      <Icon name="close" />
     </button>
   );
 }
 
-function PageTitle() {
-  const { title, detail } = useFocusTitle();
-  if (!title) return <span className="bar-label">File</span>;
+/** When the shown document last changed, with a dot once it changed while it was open here. */
+function ChangedAt() {
+  const app = useApp();
+  const [now, setNow] = useState(Date.now());
+  const key = selectionKey(app.selection);
+  const feed = useCollectionsFeed();
+  const changedAt = selectionChangedAt(app, app.selection, (id, item) => itemUpdatedAt(feed, id, item));
+  const opened = useRef<{ key: string; at: number | undefined }>({ key, at: changedAt });
+  if (opened.current.key !== key) opened.current = { key, at: changedAt };
+  else if (opened.current.at === undefined) opened.current.at = changedAt; // the time arrives after the document is read
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 15_000);
+    return () => clearInterval(timer);
+  }, []);
+  if (changedAt === undefined) return null;
+  const moved = changedWhileOpen(opened.current.at, changedAt);
   return (
-    <span className="page-title-content" data-page-title>
-      <strong>{title}</strong>{detail ? <> <span className="dim mono small">{detail}</span></> : null}
+    <span className="dim small" data-changed-at={changedAt}>
+      {moved && <span className="dot" data-changed-while-open aria-label="changed since you looked" />} changed {ago(changedAt, Math.max(now, changedAt))}
     </span>
   );
 }
@@ -313,7 +246,7 @@ function DeleteButton() {
         if (!window.confirm(`Delete ${path}?`)) return;
         try {
           await store.rpc("workspace_delete", { path });
-          store.select({ kind: "none" });
+          store.close();
           await store.refreshWorkspace(workspaceParentPath(path));
         } catch (error) {
           window.alert((error as Error).message);
@@ -325,72 +258,3 @@ function DeleteButton() {
   );
 }
 
-function NewSessionButton({ hotkeys }: { hotkeys: Partial<Record<string, string>> | undefined }) {
-  const combo = showCombo(comboFor("agent-new", hotkeys)).join("");
-  return (
-    <button
-      className="btn sm ghost icon-btn"
-      data-action="new-session"
-      title={`New session (${combo})`}
-      aria-label="New session"
-      onClick={() => void store.newSession()}
-    >
-      <Icon name="refresh" />
-    </button>
-  );
-}
-
-function CompactButton({ hotkeys }: { hotkeys: Partial<Record<string, string>> | undefined }) {
-  const { conversationId, compacting } = useRun();
-  const combo = showCombo(comboFor("agent-compact", hotkeys)).join("");
-  return (
-    <button
-      className="btn sm ghost icon-btn lg"
-      data-action="compact"
-      disabled={compacting}
-      title={compacting ? "Compacting…" : `Compact context (${combo})`}
-      aria-label="Compact context"
-      onClick={() => void store.rpc("context_compact", { conv: conversationId })}
-    >
-      <Icon name="compact" />
-    </button>
-  );
-}
-
-function StopButton() {
-  if (!useRun().busy) return null;
-  return (
-    <button className="btn sm danger icon-btn" data-action="stop" onClick={() => store.abort()} title="Stop (⌘.)" aria-label="Stop">
-      <Icon name="stop" />
-    </button>
-  );
-}
-
-function AgentRootsToggle() {
-  const app = useApp();
-  const ui = useUi();
-  const tree = useBranchTree();
-  const { agents } = useTeam();
-  const hasHelpers = tree !== undefined && tree.roots.some((root) => root.conversationId !== app.rootId && root.spawnParentId !== undefined && (ui.showArchived || !root.archived));
-  if (agents.length < 2 && !hasHelpers) return null;
-  const open = ui.agentRootsStripOpen;
-  return (
-    <button
-      type="button"
-      className={`btn sm ghost icon-btn${open ? " active" : ""}`}
-      data-action="toggle-agent-roots-strip"
-      title={open ? "Hide roster strip" : "Show roster strip"}
-      aria-label="Toggle roster strip"
-      aria-pressed={open}
-      onClick={() => uiState.setAgentRootsStripOpen(!open)}
-    >
-      <Icon name="tasks" />
-    </button>
-  );
-}
-
-function CompactOrStop({ hotkeys }: { hotkeys: Partial<Record<string, string>> | undefined }) {
-  const run = useRun();
-  if (run.busy) return <StopButton />;
-  return <CompactButton hotkeys={hotkeys} />;
-}

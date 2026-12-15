@@ -8,7 +8,7 @@ const escapeHtml = (text: string) =>
 const STYLE =
   "body{font:16px system-ui,sans-serif;max-width:26rem;margin:12vh auto;padding:0 1rem;color:#1d1d1f}h1{font-size:1.25rem}label{display:block;margin:1rem 0 .5rem}input{box-sizing:border-box;width:100%;padding:.6rem;font:inherit;border:1px solid #888;border-radius:6px}button{padding:.6rem 1.2rem;font:inherit;border:0;border-radius:6px;background:#1d1d1f;color:#fff}.err{color:#b00020}.hint{color:#555;font-size:.9rem}";
 
-export function loginHtml(error = ""): string {
+function loginHtml(error = ""): string {
   const alert = error ? `<p class="err">${escapeHtml(error)}</p>` : "";
   return `<!doctype html>
 <html lang="en">
@@ -51,14 +51,7 @@ export async function handleLoginPost(request: IncomingMessage, response: Server
     response.end(loginHtml("Use the sign-in form."));
     return;
   }
-  let params: URLSearchParams;
-  try {
-    params = parseForm(body);
-  } catch {
-    response.writeHead(400, headers);
-    response.end(loginHtml("Sign-in failed. Try again."));
-    return;
-  }
+  const params = parseForm(body);
   const key = params.get("key")?.trim();
   if (!key) {
     response.writeHead(400, headers);
