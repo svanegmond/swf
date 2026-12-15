@@ -7,3 +7,6 @@ factory.sqlite*
 .vite/
 coverage/
 .DS_Store
+
+.tsbuild/
+.beads.gate.lock
